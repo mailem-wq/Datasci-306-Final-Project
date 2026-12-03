@@ -1,0 +1,35 @@
+---
+title: "Loading Data"
+output: html_document
+date: "2026-12-02"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+## Loading Packages
+
+```{r Installing Packages}
+install.packages(c(
+  "httr2", "jsonlite", "tidyverse", "readxl", "scales",
+  "broom", "shiny", "shinydashboard", "ggridges"
+))
+```
+
+```{r Calling the Data Load Package}
+source("fetch_bls_data.R")
+```
+```
+
+
+
+
+
+
+
+
+
+
+
