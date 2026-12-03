@@ -19,7 +19,7 @@ install.packages(c(
 ```
 
 ```{r Calling the Data Load Package}
-source("fetch_bls_data.R") # Hello Everybody
+source("fetch_bls_data.R") # Hello Everybody # Hi guys
 ```
 ```
 
