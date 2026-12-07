@@ -20,7 +20,8 @@ install.packages(c(
 
 
 ```{r Calling the Data Load Package}
-source("fetch_bls_data.R") # Hello Everybody # Hi guys ##hi #test #whatsup
+library(httr2)
+source("fetch_bls_data.R")
 ```
 
 
@@ -31,6 +32,7 @@ msa <- read.csv("data/bls_oews_msa.csv")
 
 head(msa)
 ```
+
 
 
 
