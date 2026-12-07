@@ -20,16 +20,18 @@ install.packages(c(
 
 
 ```{r Calling the Data Load Package}
-source("fetch_bls_data.R") # Hello Everybody # Hi guys ##hi #test #whatsup
+source("fetch_bls_data.R") # Hello Every body # Hi guys ##hi #test #whatsup
 ```
 
 
 
 
 ```{r}
-msa <- read.csv("data/bls_oews_msa.csv")
-
+msa <- read.csv("data/bls_qcew_county.csv")
 head(msa)
+
+msaa <- read.csv("data/bls_timeseries.csv")
+head(msaa)
 ```
 
 
