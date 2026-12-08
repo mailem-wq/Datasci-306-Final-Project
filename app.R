@@ -245,6 +245,18 @@ task3_tbl <- qcew_clean |>
 head(task3_tbl, 10)
 tail(task3_tbl, 5)
 
+task3_tbl2 <- qcew_clean |>
+  group_by(state_abbr) |>
+  summarise(
+    counties          = n(),
+    unweighted_median = median(annual_avg_wkly_wage),
+    weighted_avg      = sum(total_annual_wages) / (52 * sum(annual_avg_emplvl)),
+    gap_pct           = 100 * (weighted_avg / unweighted_median - 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(gap_pct))
+head(task3_tbl, 10)
+tail(task3_tbl, 5)
 # ---- D. AUDIT & FEATURE TABLES (shown on Tab 1) ------------------------------
 audit_tbl <- tribble(
   ~Dataset, ~`Audit Check`, ~Result,
@@ -886,11 +898,11 @@ server <- function(input, output, session) {
   }, striped = TRUE, width = "100%")
 
   # TODO: Replace each placeholder_plot(...) below with your real ggplot2 charts!
-  output$chart_1 <- renderPlot({ggplot(task3_tbl, aes(unweighted_median, weighted_avg)) +
+  output$chart_1 <- renderPlot({ggplot(task3_tbl2, aes(unweighted_median, weighted_avg)) +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
   geom_point(aes(size = counties), alpha = 0.7) +
-  geom_text(data = slice_max(task3_tbl, abs(gap_pct), n = 8),
-            aes(label = industry_clean), vjust = -0.8, size = 3) +
+  geom_text(data = slice_max(task3_tbl2, abs(gap_pct), n = 8),
+            aes(label = state_abbr), vjust = -0.8, size = 2) +
   labs(x = "Unweighted median county weekly wage",
        y = "Employment-weighted average weekly wage",
        size = "Counties",
