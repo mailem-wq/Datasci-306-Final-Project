@@ -245,6 +245,7 @@ task3_tbl <- qcew_clean |>
 head(task3_tbl, 10)
 tail(task3_tbl, 5)
 
+<<<<<<< Updated upstream
 task3_tbl2 <- qcew_clean |>
   group_by(state_abbr) |>
   summarise(
@@ -257,6 +258,28 @@ task3_tbl2 <- qcew_clean |>
   arrange(desc(gap_pct))
 head(task3_tbl, 10)
 tail(task3_tbl, 5)
+=======
+# Match industry names with industry codes
+industry_lookup <- qcew_clean |>
+  distinct(industry_code, industry_clean)
+
+# Task 3, Part 2: Compare calculated weighted wages against official BLS wages
+task3_verification <- task3_tbl |>
+  left_join(industry_lookup, by = "industry_clean") |>
+  left_join(bls_national, by = "industry_code") |>
+  mutate(
+    difference_dollars = weighted_avg - official_wage,
+    difference_pct = 100 * 
+      (weighted_avg - official_wage) / official_wage
+  ) |>
+  select(
+    industry_clean,
+    weighted_avg,
+    official_wage,
+    difference_dollars,
+    difference_pct
+  )
+>>>>>>> Stashed changes
 # ---- D. AUDIT & FEATURE TABLES (shown on Tab 1) ------------------------------
 audit_tbl <- tribble(
   ~Dataset, ~`Audit Check`, ~Result,
