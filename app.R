@@ -903,23 +903,46 @@ filtered_data <- reactive({qcew_clean |>
       annual_avg_emplvl >= input$min_emp
     )})
 
+  
+  # TODO (Done - Need to check variables) : Compute a dynamic summary KPI from your reactive filtered dataset
   output$kpi_total_emp <- renderValueBox({
-    # TODO: Compute a dynamic summary KPI from your reactive filtered dataset
-    valueBox("TODO", "Active Selection KPI 1", color = "light-blue", width = NULL)
+    total_emp <- sum(filtered_data()$annual_avg_emplvl)
+    valueBox(comma(total_emp), "Total Employment", color = "light-blue", width = NULL)
   })
+  
+  
+  # TODO (Done - need to check variables: Task 3): Compute your weighted average here (e.g., employment-weighted wage or workplace size)
   output$kpi_weighted_avg <- renderValueBox({
-    # TODO (Task 3): Compute your weighted average here (e.g., employment-weighted wage or workplace size)
-    valueBox("TODO", "Weighted Average (Task 3)", color = "teal", width = NULL)
+    
+    df <- filtered_data()
+    weighted_avg <- if(sum(df$annual_avg_emplvl) > 0) {
+      sum(df$total_annual_wages) /
+        (52 * sum(df$annual_avg_emplvl))
+    } else{
+      NA_real_
+    }
+    valueBox(ifelse(is.na(weighted_avg), "N/A", dollar(weighted_avg)), "Employment-Weighted Weekly Wage", color = "teal", width = NULL)
   })
+  
+
+  # TODO (Task 3): Compute your unweighted geographic median here
   output$kpi_unweighted_med <- renderValueBox({
-    # TODO (Task 3): Compute your unweighted geographic median here
-    valueBox("TODO", "Unweighted Median (Task 3)", color = "purple", width = NULL)
+    unweighted_med <- median(
+      filtered_data()$annual_avg_wkly_wage
+    )
+    valueBox(ifelse(is.na(unweighted_med), "N/A", dollar(unweighted_med)), "Median County Weekly Wage", color = "purple", width = NULL)
   })
+  
 
   output$task3_table <- renderTable({
     # TODO (Task 3): Group by industry/category and compute unweighted median, weighted average, and % gap
+    
+    ## AI says that the calculations were already completed in Section C and assigned to task3_tbl
     task3_tbl
   }, striped = TRUE, width = "100%")
+  
+  
+
 
   # TODO: Replace each placeholder_plot(...) below with your real ggplot2 charts!
   output$chart_1 <- renderPlot({ggplot(task3_tbl2, aes(unweighted_median, weighted_avg)) +
