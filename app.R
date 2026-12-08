@@ -245,7 +245,7 @@ task3_tbl <- qcew_clean |>
 head(task3_tbl, 10)
 tail(task3_tbl, 5)
 
-<<<<<<< Updated upstream
+ Updated upstream
 task3_tbl2 <- qcew_clean |>
   group_by(state_abbr) |>
   summarise(
@@ -258,7 +258,7 @@ task3_tbl2 <- qcew_clean |>
   arrange(desc(gap_pct))
 head(task3_tbl, 10)
 tail(task3_tbl, 5)
-=======
+
 # Match industry names with industry codes
 industry_lookup <- qcew_clean |>
   distinct(industry_code, industry_clean)
@@ -279,7 +279,7 @@ task3_verification <- task3_tbl |>
     difference_dollars,
     difference_pct
   )
->>>>>>> Stashed changes
+
 # ---- D. AUDIT & FEATURE TABLES (shown on Tab 1) ------------------------------
 audit_tbl <- tribble(
   ~Dataset, ~`Audit Check`, ~Result,
