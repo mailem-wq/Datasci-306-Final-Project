@@ -985,6 +985,7 @@ filtered_data <- reactive({qcew_clean |>
   #   my_lm_aug    <- broom::augment(my_lm, data = your_clean_df)
   # --- YOUR CODE HERE (STEP 7: Fit lm() Model) --------------------------------
 
+  #model fitting earlier in code, this is the display of the chart 
   output$lm_equation <- renderUI({
     b <- coef(wage_lm)
     p(tags$code(sprintf("log(wage) = %.2f + industry effect + %.3f·log(estabs) + %.3f·log(workers/estab)",
