@@ -20,7 +20,8 @@ install.packages(c(
 
 
 ```{r Calling the Data Load Package}
-source("fetch_bls_data.R") # Hello Every body # Hi guys ##hi #test #whatsup
+library(httr2)
+source("fetch_bls_data.R")# Hello Every body # Hi guys ##hi #test #whatsup
 ```
 
 
@@ -28,6 +29,8 @@ source("fetch_bls_data.R") # Hello Every body # Hi guys ##hi #test #whatsup
 
 ```{r}
 msa <- read.csv("data/bls_oews_msa.csv")
+
+head(msa)
 colnames(msa)
 
 national <- read.csv("data/bls_oews_national.csv")
@@ -40,7 +43,9 @@ timeseries <- read.csv("data/bls_timeseries.csv")
 colnames(timeseries)
 
 unique(timeseries$metric)
+
 ```
+
 
 
 

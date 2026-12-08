@@ -91,6 +91,7 @@ fetch_bls_timeseries <- function(series_map, start_year = 2015, end_year = 2025)
         req_body_json(payload) |>
         req_timeout(30) |>
         req_retry(max_tries = 3) |>
+        req_options(http_version = 2) |>
         req_perform()
       
       parsed <- resp_body_json(resp, simplifyVector = FALSE)
