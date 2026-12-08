@@ -27,11 +27,17 @@ source("fetch_bls_data.R") # Hello Every body # Hi guys ##hi #test #whatsup
 
 
 ```{r}
-msa <- read.csv("data/bls_qcew_county.csv")
-head(msa)
+msa <- read.csv("data/bls_oews_msa.csv")
+colnames(msa)
 
-msaa <- read.csv("data/bls_timeseries.csv")
-head(msaa)
+national <- read.csv("data/bls_oews_national.csv")
+colnames(national)
+
+county <- read.csv("data/bls_qcew_county.csv")
+colnames(county)
+
+timeseries <- read.csv("data/bls_timeseries.csv")
+colnames(timeseries)
 ```
 
 
