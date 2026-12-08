@@ -245,7 +245,9 @@ task3_tbl <- qcew_clean |>
 head(task3_tbl, 10)
 tail(task3_tbl, 5)
 
+
 # Weighted vs. unweighted wages by state
+
 task3_tbl2 <- qcew_clean |>
   group_by(state_abbr) |>
   summarise(
@@ -406,6 +408,19 @@ hyp_tbl <- tibble(
   )
 )
 
+lm_df <- qcew_clean |>
+  mutate(log_estabs = log(annual_avg_estabs),
+         log_wpe    = log(workers_per_estab))
+
+wage_lm      <- lm(log_wkly_wage ~ industry_clean + log_estabs + log_wpe, data = lm_df)
+wage_glance  <- broom::glance(wage_lm)
+wage_tidy    <- broom::tidy(wage_lm)
+wage_aug     <- broom::augment(wage_lm, data = lm_df)
+
+# Slider ranges taken from the data (1st-99th percentile) so users can't extrapolate wildly
+estab_rng <- quantile(lm_df$annual_avg_estabs, c(.01, .99)) |> round()
+wpe_rng   <- quantile(lm_df$workers_per_estab, c(.01, .99)) |> round(1)
+#lm code
 
 
 # --- END STEP 2 --------------------------------------------------------------
@@ -818,7 +833,10 @@ ui <- dashboardPage(
           box(
             width = 12, status = "primary",
             h3("Task 5B: Linear Regression Model (lm) & Live Predictor", style = "margin-top: 0; font-weight: 600;"),
-            p("TODO: Explain why lm() is appropriate for your chosen variables and write your fitted equation here.", style = "color: #4a5568;")
+            p("Model: log(weekly wage) ~ industry + log(establishments) + log(workers per establishment). ",
+              "Wages are right-skewed, so the log scale makes the linear fit more appropriate, and a coefficient ",
+              "on a logged predictor reads as a percent change.", style = "color: #4a5568;"),
+            uiOutput("lm_equation")
           )
         ),
 
@@ -834,10 +852,13 @@ ui <- dashboardPage(
           box(
             title = "Enter Values for Live Prediction (predict())",
             status = "primary", solidHeader = TRUE, width = 4,
-            # TODO: Replace these controls with the exact predictors in your lm()
-            selectInput("pred_industry", "Category / Sector", choices = filter_choices),
-            numericInput("pred_estabs", "Number of Establishments", value = 200, min = 1, max = 50000),
-            sliderInput("pred_wpe", "Workers per Establishment", min = 2, max = 250, value = 25)
+            selectInput("pred_industry", "Industry", choices = filter_choices),
+            numericInput("pred_estabs", "Number of Establishments in the County",
+                         value = round(median(lm_df$annual_avg_estabs)),
+                         min = estab_rng[[1]], max = estab_rng[[2]]),
+            sliderInput("pred_wpe", "Workers per Establishment",
+                        min = wpe_rng[[1]], max = wpe_rng[[2]],
+                        value = round(median(lm_df$workers_per_estab), 1), step = 0.5)
           ),
           box(
             title = "Live Prediction & Benchmark Comparison",
@@ -971,15 +992,7 @@ filtered_data <- reactive({qcew_clean |>
   output$chart_6 <- renderPlot({ placeholder_plot("TODO: Add Chart 6 (e.g., Choropleth Map, Treemap, or Beeswarm Plot)") }, res = 96)
 
   # --- TAB 3A OUTPUT: STATISTICAL HYPOTHESIS TEST (Task 5A) ------------------
-  output$hypothesis_test_table <- renderTable({
-    # TODO: Replace with your real t.test(), aov(), chisq.test(), or cor.test() results
-    tibble(
-      Test = "TODO: Your Module 18 Test",
-      `H0 vs. H1` = "TODO: State H0 and H1 in plain English",
-      `Statistic & p-value` = "TODO",
-      `Plain-English Conclusion` = "TODO: Explain what the p-value means in everyday terms"
-    )
-  }, striped = TRUE, width = "100%")
+  output$hypothesis_test_table <- renderTable({ hyp_tbl }, striped = TRUE, width = "100%") #formatted earlier
 
   # ============================================================================
   # TODO (STEP 7 - LAST, AFTER EDA): MODEL BUILDING (lm()), DIAGNOSTICS & PREDICT
@@ -995,27 +1008,91 @@ filtered_data <- reactive({qcew_clean |>
   #   my_lm_aug    <- broom::augment(my_lm, data = your_clean_df)
   # --- YOUR CODE HERE (STEP 7: Fit lm() Model) --------------------------------
 
-
+  output$lm_equation <- renderUI({
+    b <- coef(wage_lm)
+    p(tags$code(sprintf("log(wage) = %.2f + industry effect + %.3f·log(estabs) + %.3f·log(workers/estab)",
+                        b[1], b["log_estabs"], b["log_wpe"])))
+  })
+  
+  pred_res <- reactive({
+    nd <- tibble(industry_clean = input$pred_industry,
+                 log_estabs = log(input$pred_estabs),
+                 log_wpe    = log(input$pred_wpe))
+    predict(wage_lm, nd, interval = "confidence") |> exp()   # back to dollars/week
+  })
   # --- END STEP 7 -------------------------------------------------------------
+  
+  
 
-  output$kpi_r2    <- renderValueBox({ valueBox("TODO", "Adjusted R² (from broom::glance)", color = "light-blue", width = NULL) })
-  output$kpi_n     <- renderValueBox({ valueBox("TODO", "Model Sample Size (N)", color = "teal", width = NULL) })
-  output$kpi_fstat <- renderValueBox({ valueBox("TODO", "F-Statistic & p-value", color = "green", width = NULL) })
-
+  output$kpi_r2 <- renderValueBox({
+    valueBox(sprintf("%.3f", wage_glance$adj.r.squared), "Adjusted R²", color = "light-blue", width = NULL)
+  })
+  output$kpi_n <- renderValueBox({
+    valueBox(comma(wage_glance$nobs), "Model Sample Size (N)", color = "teal", width = NULL)
+  })
+  output$kpi_fstat <- renderValueBox({
+    valueBox(sprintf("F = %.0f", wage_glance$statistic), paste("F-test,", fmt_p(wage_glance$p.value)),
+             color = "green", width = NULL)
+  })
   output$lm_coef_table <- renderTable({
-    # TODO: Return broom::tidy(my_lm) with plain-English slope interpretations
-    tibble(Term = "TODO", Estimate = "-", `p-value` = "-", `Plain-English Meaning` = "Run broom::tidy(my_lm) here")
+    ref <- sort(unique(lm_df$industry_clean))[1]   # the baseline industry lm() drops
+    wage_tidy |>
+      mutate(
+        Term = str_remove(term, "industry_clean"),
+        Estimate = round(estimate, 3),
+        `p-value` = vapply(p.value, fmt_p, character(1)),
+        `Plain-English Meaning` = case_when(
+          term == "(Intercept)" ~ paste0("Baseline log wage for ", ref, " when the logged predictors equal 0"),
+          term == "log_estabs"  ~ sprintf("10%% more establishments: about %.1f%% change in weekly wage", 100 * (1.1^estimate - 1)),
+          term == "log_wpe"     ~ sprintf("10%% larger workplaces: about %.1f%% change in weekly wage", 100 * (1.1^estimate - 1)),
+          TRUE ~ sprintf("About %.0f%% %s weekly wage than %s", abs(100 * (exp(estimate) - 1)),
+                         if_else(estimate >= 0, "higher", "lower"), ref)
+        )
+      ) |>
+      select(Term, Estimate, `p-value`, `Plain-English Meaning`)
   }, striped = TRUE, width = "100%")
-
   output$pred_table <- renderTable({
-    # TODO: Build a 1-row newdata tibble from input$pred_* and call predict(my_lm, newdata, interval = "confidence")
-    tibble(Metric = c("Predicted Wage", "95% Confidence Interval", "Benchmark Comparison"),
-           Value  = c("TODO: call predict(my_lm, newdata)", "TODO", "TODO"))
+    p <- pred_res()
+    bench <- industry_medians$median_wage[industry_medians$industry_clean == input$pred_industry]
+    tibble(
+      Metric = c("Predicted Weekly Wage", "95% Confidence Interval", "Benchmark Comparison"),
+      Value  = c(dollar(p[1, "fit"]),
+                 paste(dollar(p[1, "lwr"]), "to", dollar(p[1, "upr"])),
+                 sprintf("%+.0f%% vs. the %s median county wage (%s)",
+                         100 * (p[1, "fit"] / bench - 1), input$pred_industry, dollar(bench)))
+    )
   }, striped = TRUE, width = "100%")
-
-  output$pred_plot     <- renderPlot({ placeholder_plot("TODO: Plot industry distribution with vertical line at predicted wage") }, res = 96)
-  output$lm_trend_plot <- renderPlot({ placeholder_plot("TODO: Add scatter + geom_smooth(method = 'lm')") }, res = 96)
-  output$lm_resid_plot <- renderPlot({ placeholder_plot("TODO: Add Residuals vs. Fitted diagnostic plot (broom::augment)") }, res = 96)
+  
+  output$pred_plot <- renderPlot({
+    p <- pred_res()
+    qcew_clean |>
+      filter(industry_clean == input$pred_industry) |>
+      ggplot(aes(annual_avg_wkly_wage)) +
+      geom_histogram(bins = 40, fill = "#93c5fd", color = "white") +
+      geom_vline(xintercept = p[1, "fit"], color = "#dc2626", linewidth = 1.2) +
+      scale_x_continuous(labels = dollar) +
+      labs(x = "County weekly wage", y = "Counties",
+           title = paste("Predicted wage vs.", input$pred_industry, "counties"),
+           subtitle = "Red line = model prediction") +
+      theme_bls()
+  }, res = 96)
+  output$lm_trend_plot <- renderPlot({
+    ggplot(lm_df, aes(log_wpe, log_wkly_wage)) +
+      geom_point(alpha = 0.15) +
+      geom_smooth(method = "lm", color = "#dc2626") +
+      labs(x = "log(workers per establishment)", y = "log(weekly wage)",
+           title = "Wage vs. workplace size (all industries pooled)") +
+      theme_bls()
+  }, res = 96)
+  
+  output$lm_resid_plot <- renderPlot({
+    ggplot(wage_aug, aes(.fitted, .resid)) +
+      geom_point(alpha = 0.15) +
+      geom_hline(yintercept = 0, color = "#dc2626") +
+      geom_smooth(se = FALSE, color = "#2563eb") +
+      labs(x = "Fitted log wage", y = "Residual", title = "Residuals vs. fitted") +
+      theme_bls()
+  }, res = 96)
 }
 
 # ==============================================================================
