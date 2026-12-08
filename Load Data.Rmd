@@ -38,6 +38,8 @@ colnames(county)
 
 timeseries <- read.csv("data/bls_timeseries.csv")
 colnames(timeseries)
+
+unique(timeseries$metric)
 ```
 
 
