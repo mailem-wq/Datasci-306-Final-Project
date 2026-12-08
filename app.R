@@ -245,7 +245,7 @@ task3_tbl <- qcew_clean |>
 head(task3_tbl, 10)
 tail(task3_tbl, 5)
 
-<<<<<<< Updated upstream
+# Weighted vs. unweighted wages by state
 task3_tbl2 <- qcew_clean |>
   group_by(state_abbr) |>
   summarise(
@@ -256,9 +256,10 @@ task3_tbl2 <- qcew_clean |>
     .groups = "drop"
   ) |>
   arrange(desc(gap_pct))
+
 head(task3_tbl, 10)
 tail(task3_tbl, 5)
-=======
+
 # Match industry names with industry codes
 industry_lookup <- qcew_clean |>
   distinct(industry_code, industry_clean)
@@ -269,7 +270,7 @@ task3_verification <- task3_tbl |>
   left_join(bls_national, by = "industry_code") |>
   mutate(
     difference_dollars = weighted_avg - official_wage,
-    difference_pct = 100 * 
+    difference_pct = 100 *
       (weighted_avg - official_wage) / official_wage
   ) |>
   select(
@@ -279,7 +280,7 @@ task3_verification <- task3_tbl |>
     difference_dollars,
     difference_pct
   )
->>>>>>> Stashed changes
+
 # ---- D. AUDIT & FEATURE TABLES (shown on Tab 1) ------------------------------
 audit_tbl <- tribble(
   ~Dataset, ~`Audit Check`, ~Result,
@@ -895,7 +896,12 @@ server <- function(input, output, session) {
   
   # --- TAB 2 OUTPUTS (Interactive Explorer, Task 3 & 6+ Charts) --------------
   # TODO: Create a reactive() that filters your cleaned dataset using input$selected_industry / input$min_emp
-  # filtered_data <- reactive({ ... })
+  
+filtered_data <- reactive({qcew_clean |>
+    filter(
+      industry_clean == input$selected_industry,
+      annual_avg_emplvl >= input$min_emp
+    )})
 
   output$kpi_total_emp <- renderValueBox({
     # TODO: Compute a dynamic summary KPI from your reactive filtered dataset
@@ -926,7 +932,16 @@ server <- function(input, output, session) {
        size = "Counties",
        title = "Typical county vs. where workers actually are") +
   theme_minimal()} , res = 96)
+  
+  
+  
   output$chart_2 <- renderPlot({ placeholder_plot("TODO: Add Chart 2 (e.g., Indexed Line or Histogram + Density)") }, res = 96)
+  
+  
+  
+  
+  
+  
   output$chart_3 <- renderPlot({ placeholder_plot("TODO: Add Chart 3 (e.g., Calendar Heatmap or Faceted Small Multiples)") }, res = 96)
   output$chart_4 <- renderPlot({ placeholder_plot("TODO: Add Chart 4 (e.g., Dumbbell Range or Horizontal Bar Chart)") }, res = 96)
   output$chart_5 <- renderPlot({ placeholder_plot("TODO: Add Chart 5 (e.g., Scatter / Bubble Plot or State Density)") }, res = 96)
