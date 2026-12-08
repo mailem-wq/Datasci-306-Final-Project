@@ -889,12 +889,7 @@ server <- function(input, output, session) {
 
   output$task3_table <- renderTable({
     # TODO (Task 3): Group by industry/category and compute unweighted median, weighted average, and % gap
-    tibble(
-      Group = "TODO: Group by industry or category",
-      `Unweighted Median` = "TODO",
-      `Weighted Average`  = "TODO",
-      `Gap (%)`           = "TODO"
-    )
+    task3_tbl
   }, striped = TRUE, width = "100%")
 
   # TODO: Replace each placeholder_plot(...) below with your real ggplot2 charts!
