@@ -29,8 +29,23 @@ source("fetch_bls_data.R")# Hello Every body # Hi guys ##hi #test #whatsup
 
 ```{r}
 msa <- read.csv("data/bls_oews_msa.csv")
+<<<<<<< HEAD
 
 head(msa)
+=======
+colnames(msa)
+
+national <- read.csv("data/bls_oews_national.csv")
+colnames(national)
+
+county <- read.csv("data/bls_qcew_county.csv")
+colnames(county)
+
+timeseries <- read.csv("data/bls_timeseries.csv")
+colnames(timeseries)
+
+unique(timeseries$metric)
+>>>>>>> b1850aa37b8aab8b5001e0215e4e00e618cd5f53
 ```
 
 
