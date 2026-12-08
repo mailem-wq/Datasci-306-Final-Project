@@ -97,12 +97,13 @@ state_lookup <- tibble(
 # IMPORTANT: Never call install.packages() or live BLS APIs inside app.R!
 #
 # 1a. Uncomment and load the CSVs you plan to use from `data/`:
+
 # --- YOUR CODE HERE (STEP 1a: Load CSVs from data/) --------------------------
-# qcew_raw <- read_csv(
-#   "data/bls_qcew_county.csv",
-#   col_types = cols(area_fips = col_character(), industry_code = col_character(), .default = col_guess()),
-#   show_col_types = FALSE
-# )
+qcew_raw <- read_csv(
+   "data/bls_qcew_county.csv",
+   col_types = cols(area_fips = col_character(), industry_code = col_character(), .default = col_guess()),
+   show_col_types = FALSE
+ )
 # ts_raw   <- read_csv("data/bls_timeseries.csv", show_col_types = FALSE)
 # oews_nat <- read_csv(
 #   "data/bls_oews_national.csv",
@@ -114,7 +115,7 @@ state_lookup <- tibble(
 #   col_types = cols(area = col_character(), occ_code = col_character(), .default = col_guess()),
 #   show_col_types = FALSE
 # )
-
+ts_raw <- read_csv("data/bls_timeseries.csv", show_col_types = FALSE)
 
 # --- END STEP 1a -------------------------------------------------------------
 
@@ -129,11 +130,173 @@ state_lookup <- tibble(
 #     quits_to_layoffs, workers_per_estab, spread_ratio, pay_skew, Metro Pay Premium)
 # --- YOUR CODE HERE (STEP 1b: Clean, Audit & Engineer Features) --------------
 
+fmt_n <- function(x) format(x, big.mark = ",", trim = TRUE)
+
+# ---- A. TIME SERIES (bls_timeseries.csv) ------------------------------------
+# Complete metric x month grid so the missing 2025-10 month stays as an NA row;
+# every month then sits exactly 12 rows apart and lag(x, 12) is a true YoY.
+ts_grid <- ts_raw |>
+  mutate(date = as.Date(date)) |>
+  select(metric, date, value, footnotes) |>
+  complete(metric, date = seq(min(date), max(date), by = "month")) |>
+  arrange(metric, date)
+
+ts_gaps <- ts_grid |>
+  filter(is.na(value)) |>
+  group_by(date) |>
+  summarise(n_metrics = n(), metrics = paste(metric, collapse = ", "), .groups = "drop")
+
+ts_wide <- ts_grid |>
+  select(-footnotes) |>
+  pivot_wider(names_from = metric, values_from = value) |>
+  arrange(date)
+
+# Real-dollar base = latest month that has a CPI value
+cpi_base_date <- ts_wide |> filter(!is.na(CPI_All_Items)) |> slice_max(date, n = 1) |> pull(date)
+cpi_base      <- ts_wide$CPI_All_Items[ts_wide$date == cpi_base_date]
+yoy <- function(x) 100 * (x / lag(x, 12) - 1)
+
+ts_wide <- ts_wide |>
+  mutate(
+    year      = year(date),
+    month_lbl = month(date, label = TRUE, abbr = TRUE),             # ordered Jan < ... < Dec
+    era = case_when(
+      year <= 2019 ~ "2015-2019",
+      year == 2020 ~ "2020",
+      year <= 2023 ~ "2021-2023",
+      TRUE         ~ "2024-2025"
+    ),
+    era         = factor(era, levels = c("2015-2019", "2020", "2021-2023", "2024-2025")),
+    post_covid  = if_else(date >= as.Date("2020-03-01"), 1L, 0L),   # COVID flag for Q4.1 / models
+    covid_label = factor(post_covid, levels = c(0, 1), labels = c("Before Mar 2020", "Mar 2020 onward")),
+    
+    # wages
+    Real_Wage         = Avg_Hourly_Earnings_Private * (cpi_base / CPI_All_Items),
+    wage_yoy_pct      = yoy(Avg_Hourly_Earnings_Private),
+    real_wage_yoy_pct = yoy(Real_Wage),
+    
+    # inflation (YoY %)
+    cpi_yoy_pct     = yoy(CPI_All_Items),
+    core_yoy_pct    = yoy(CPI_Core_Ex_Food_Energy),
+    shelter_yoy_pct = yoy(CPI_Shelter),
+    food_yoy_pct    = yoy(CPI_Food),
+    energy_yoy_pct  = yoy(CPI_Energy),
+    
+    # did wages keep pace? (positive = wages grew faster than that price category)
+    wage_minus_shelter = wage_yoy_pct - shelter_yoy_pct,
+    wage_minus_food    = wage_yoy_pct - food_yoy_pct,
+    wage_minus_energy  = wage_yoy_pct - energy_yoy_pct,
+    
+    # turnover
+    quits_to_layoffs = if_else(JOLTS_Layoffs_Discharges_k > 0,
+                               JOLTS_Quits_k / JOLTS_Layoffs_Discharges_k, NA_real_),
+    hires_rate   = 100 * JOLTS_Hires_k / Total_Nonfarm_Payrolls_k,              # per 100 jobs
+    quits_rate   = 100 * JOLTS_Quits_k / Total_Nonfarm_Payrolls_k,
+    layoffs_rate = 100 * JOLTS_Layoffs_Discharges_k / Total_Nonfarm_Payrolls_k,
+    layoffs_yoy_pct = yoy(JOLTS_Layoffs_Discharges_k)
+  )
+
+# ---- B. QCEW COUNTY WAGES (bls_qcew_county.csv) -----------------------------
+qcew_step0 <- qcew_raw |>
+  mutate(area_fips = str_pad(as.character(area_fips), 5, pad = "0"),
+         qtr       = as.character(qtr))                                 # qtr = "A" (annual): keep as text
+qcew_step1 <- qcew_step0 |> filter(!str_detect(area_fips, "(000|999)$"))  # statewide / unknown-county rows
+qcew_step2 <- qcew_step1 |> filter(str_sub(area_fips, 1, 2) >= "01", str_sub(area_fips, 1, 2) <= "56")  # 50 states + DC
+qcew_step3 <- qcew_step2 |>
+  filter(!is.na(annual_avg_emplvl), !is.na(annual_avg_estabs), !is.na(annual_avg_wkly_wage),
+         annual_avg_emplvl > 0, annual_avg_estabs > 0, annual_avg_wkly_wage > 0)   # guard ratios & logs
+
+qcew_all <- qcew_step3 |>
+  mutate(state_fips = str_sub(area_fips, 1, 2)) |>
+  left_join(state_lookup, by = "state_fips") |>
+  mutate(
+    industry_clean    = str_squish(str_replace_all(industry_label, "_", " ")),
+    workers_per_estab = annual_avg_emplvl / annual_avg_estabs,
+    log_wkly_wage     = log(annual_avg_wkly_wage),
+    region            = factor(region, levels = c("Northeast", "Midwest", "South", "West"))
+  )
+
+qcew_total <- qcew_all |> filter(industry_label == "Total_All_Industries")   # all-ownership slice, kept separate
+qcew_clean <- qcew_all |>
+  filter(industry_label != "Total_All_Industries") |>
+  group_by(industry_clean) |>
+  mutate(high_wage = if_else(annual_avg_wkly_wage > median(annual_avg_wkly_wage), "Above industry median", "At/below industry median")) |>
+  ungroup()
+
+counties_by_industry <- qcew_all |> count(industry_clean, name = "Counties") |> arrange(desc(Counties))
+
+# Check the identity behind the weighted average: total wages ~ 52 x jobs x weekly wage
+payroll_identity_share <- mean(
+  abs(qcew_clean$total_annual_wages / (52 * qcew_clean$annual_avg_emplvl * qcew_clean$annual_avg_wkly_wage) - 1) < 0.02,
+  na.rm = TRUE
+)
+
+# ---- C. TASK 3: typical county (unweighted) vs. typical worker (weighted) ----
+task3_tbl <- qcew_clean |>
+  group_by(industry_clean) |>
+  summarise(
+    counties          = n(),
+    unweighted_median = median(annual_avg_wkly_wage),
+    weighted_avg      = sum(total_annual_wages) / (52 * sum(annual_avg_emplvl)),
+    gap_pct           = 100 * (weighted_avg / unweighted_median - 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(gap_pct))
+
+# ---- D. AUDIT & FEATURE TABLES (shown on Tab 1) ------------------------------
+audit_tbl <- tribble(
+  ~Dataset, ~`Audit Check`, ~Result,
+  "Time series", "Raw long rows -> metric x month grid rows",
+  paste0(fmt_n(nrow(ts_raw)), " -> ", fmt_n(nrow(ts_grid))),
+  "Time series", "Months with NA values (2025 appropriations lapse)",
+  if (nrow(ts_gaps) == 0) "none" else paste0(format(ts_gaps$date[1], "%Y-%m"), ": ", ts_gaps$n_metrics[1], " of ", n_distinct(ts_grid$metric), " metrics NA"),
+  "Time series", "Handling of the NA month",
+  "Kept as an NA row (not imputed or dropped) so lag(x, 12) stays aligned; annotated on charts",
+  "Time series", "NA values in wage_yoy_pct / cpi_yoy_pct",
+  paste0(sum(is.na(ts_wide$wage_yoy_pct)), " / ", sum(is.na(ts_wide$cpi_yoy_pct)), " (first 12 months + the gap month)"),
+  "Time series", "Real-dollar base month (CPI_base)", format(cpi_base_date, "%b %Y"),
+  "Time series", "Mixed units in `value` (dollars, %, thousands, index)",
+  "Never plotted raw: index = 100, YoY %, rates, or free-scale facets",
+  "QCEW", "Raw rows -> drop statewide / unknown-county (000|999)",
+  paste0(fmt_n(nrow(qcew_step0)), " -> ", fmt_n(nrow(qcew_step1)), " (", fmt_n(nrow(qcew_step0) - nrow(qcew_step1)), " dropped)"),
+  "QCEW", "Drop territories (FIPS > 56: PR, VI)",
+  paste0(fmt_n(nrow(qcew_step1)), " -> ", fmt_n(nrow(qcew_step2))),
+  "QCEW", "Drop NA / non-positive employment, establishments, wage",
+  paste0(fmt_n(nrow(qcew_step2)), " -> ", fmt_n(nrow(qcew_step3))),
+  "QCEW", "Final sector rows (Total All Industries held separately)", fmt_n(nrow(qcew_clean)),
+  "QCEW", "Counties reported per industry (disclosure suppression)",
+  paste(paste0(counties_by_industry$industry_clean, ": ", fmt_n(counties_by_industry$Counties)), collapse = "; "),
+  "QCEW", "Rows where total wages = 52 x jobs x weekly wage (within 2%)",
+  paste0(round(100 * payroll_identity_share, 1), "%"),
+  "QCEW", "Year / qtr columns", "2024 / \"A\" only: no time trend, qtr kept as text"
+)
+
+features_tbl <- tribble(
+  ~Feature, ~Dataset, ~Meaning,
+  "Real_Wage", "Time series", paste0("Hourly pay in constant ", format(cpi_base_date, "%b %Y"), " dollars: earnings x (CPI_base / CPI_All_Items)"),
+  "wage_yoy_pct, real_wage_yoy_pct", "Time series", "100 x (x / lag(x, 12) - 1): growth vs. same month last year",
+  "cpi / core / shelter / food / energy _yoy_pct", "Time series", "YoY inflation by CPI category",
+  "wage_minus_shelter / food / energy", "Time series", "Wage YoY minus category YoY (> 0 = pay outpaced that price)",
+  "quits_to_layoffs", "Time series", "JOLTS quits / layoffs: worker bargaining power (> 1 = quitting outpaces layoffs)",
+  "hires_rate, quits_rate, layoffs_rate", "Time series", "JOLTS counts per 100 nonfarm jobs (comparable over time)",
+  "era, post_covid, covid_label", "Time series", "Eras (2015-19 / 2020 / 2021-23 / 2024-25) and a Mar-2020 COVID flag",
+  "month_lbl", "Time series", "Ordered month label (Jan-Dec) for the calendar heatmap",
+  "workers_per_estab", "QCEW", "annual_avg_emplvl / annual_avg_estabs: average workplace size",
+  "log_wkly_wage", "QCEW", "log of weekly wage (positives only) for skewed tests / models",
+  "high_wage", "QCEW", "County wage above its industry's median (for the chi-squared test)",
+  "state_abbr, region", "QCEW", "Joined from state_lookup via 2-digit state FIPS",
+  "weighted_avg, gap_pct", "QCEW", "Employment-weighted wage and 100 x (weighted / median - 1) per industry"
+)
+
+kpi_counties <- n_distinct(qcew_clean$area_fips)
+kpi_months   <- sum(!is.na(ts_wide$Avg_Hourly_Earnings_Private))
+
+
 
 # --- END STEP 1b -------------------------------------------------------------
 
 # TODO: Replace with real dropdown choices from your cleaned dataset (e.g., sort(unique(qcew_clean$industry_clean)))
-filter_choices <- c("TODO: Load your data in STEP 1")
+filter_choices <- sort(unique(qcew_clean$industry_clean))
 
 # ==============================================================================
 # TODO (STEP 2): RUN YOUR STATISTICAL HYPOTHESIS TEST (Task 5A)
@@ -146,6 +309,65 @@ filter_choices <- c("TODO: Load your data in STEP 1")
 #   my_test <- aov(your_outcome ~ your_group, data = your_clean_df)  # or t.test / chisq.test / cor.test
 #   my_test_summary <- broom::tidy(my_test)
 # --- YOUR CODE HERE (STEP 2: Statistical Hypothesis Test) --------------------
+
+fmt_p <- function(p) if (is.na(p)) "p = NA" else if (p < 0.001) "p < 0.001" else paste0("p = ", formatC(p, digits = 3, format = "f"))
+decide <- function(p, alpha = 0.05) if (!is.na(p) && p < alpha) "Reject H0" else "Fail to reject H0"
+
+# ---- Test 1 (Q4.1: was COVID a turning point?) Welch two-sample t-test --------
+# Compares mean Real_Wage (constant dollars of the CPI base month) in 2015-2019 vs. 2021-2025.
+# 2020 is left out of both groups because it is the shock itself.
+rw_df <- ts_wide |>
+  filter(!is.na(Real_Wage), era != "2020") |>
+  mutate(period = if_else(era == "2015-2019", "2015-2019", "2021-2025"))
+rw_pre  <- rw_df$Real_Wage[rw_df$period == "2015-2019"]
+rw_post <- rw_df$Real_Wage[rw_df$period == "2021-2025"]
+
+wage_ttest  <- t.test(rw_post, rw_pre)                         # Welch (unequal variances) by default
+wage_wilcox <- wilcox.test(rw_post, rw_pre, exact = FALSE)     # non-parametric robustness check
+rw_diff     <- unname(wage_ttest$estimate[1] - wage_ttest$estimate[2])
+
+# ---- Test 2 (Q3: do county wages differ by industry?) One-way ANOVA -----------
+# log(weekly wage) because county wages are right-skewed. One row per county-industry.
+wage_aov      <- aov(log_wkly_wage ~ industry_clean, data = qcew_clean)
+wage_aov_tidy <- broom::tidy(wage_aov)
+wage_tukey    <- TukeyHSD(wage_aov)                            # which pairs differ
+aov_F  <- wage_aov_tidy$statistic[1]
+aov_p  <- wage_aov_tidy$p.value[1]
+aov_df <- wage_aov_tidy$df
+industry_medians <- qcew_clean |>
+  group_by(industry_clean) |>
+  summarise(median_wage = median(annual_avg_wkly_wage), .groups = "drop") |>
+  arrange(desc(median_wage))
+
+# ---- Results table shown on Tab 3 -------------------------------------------
+hyp_tbl <- tibble(
+  Test = c(
+    "Welch two-sample t-test: Real_Wage, 2015-2019 vs. 2021-2025",
+    "One-way ANOVA: log(weekly wage) across industries"
+  ),
+  `H0 vs. H1` = c(
+    "H0: average real hourly pay is the same in 2015-2019 and 2021-2025. H1: the averages differ.",
+    paste0("H0: counties pay the same average weekly wage in every industry (", paste(industry_medians$industry_clean, collapse = ", "),
+           "). H1: at least one industry's average differs.")
+  ),
+  `Statistic & p-value` = c(
+    sprintf("t = %.2f, df = %.0f, %s | n = %d vs. %d months | Wilcoxon check: %s | %s",
+            wage_ttest$statistic, wage_ttest$parameter, fmt_p(wage_ttest$p.value),
+            length(rw_post), length(rw_pre), fmt_p(wage_wilcox$p.value), decide(wage_ttest$p.value)),
+    sprintf("F(%d, %d) = %.1f, %s | n = %s county-industry rows | %s",
+            aov_df[1], aov_df[2], aov_F, fmt_p(aov_p), format(nrow(qcew_clean), big.mark = ","), decide(aov_p))
+  ),
+  `Plain-English Conclusion` = c(
+    sprintf("After adjusting for inflation into %s dollars, average hourly pay was $%.2f/hr %s in 2021-2025 than in 2015-2019 (%s, %s). Caveat: monthly values are autocorrelated, so the p-value is optimistic; the size of the gap matters more than the p-value.",
+            format(cpi_base_date, "%b %Y"), abs(rw_diff), if (rw_diff >= 0) "higher" else "lower",
+            fmt_p(wage_ttest$p.value), tolower(decide(wage_ttest$p.value))),
+    sprintf("%s. The highest-paying industry by median county wage is %s ($%s/wk) and the lowest is %s ($%s/wk). Counties are not fully independent (neighbors share labor markets), so treat the p-value as a guide; Tukey pairwise comparisons show which industries differ.",
+            if (aov_p < 0.05) "Industry matters: average county wages are not the same across industries" else "No significant wage difference across industries was found",
+            industry_medians$industry_clean[1], format(round(industry_medians$median_wage[1]), big.mark = ","),
+            industry_medians$industry_clean[nrow(industry_medians)], format(round(industry_medians$median_wage[nrow(industry_medians)]), big.mark = ","))
+  )
+)
+
 
 
 # --- END STEP 2 --------------------------------------------------------------
@@ -622,34 +844,18 @@ server <- function(input, output, session) {
 
   # --- TAB 1 OUTPUTS (Overview & Data Audit) ---------------------------------
   output$kpi_overview_1 <- renderValueBox({
-    # TODO: Replace with a real dataset count (e.g., comma(nrow(qcew_clean)))
-    valueBox("TODO", "Dataset 1 Clean Rows", color = "light-blue", width = NULL)
+    valueBox(comma(nrow(qcew_clean)), "QCEW county-industry rows (clean)", color = "light-blue", width = NULL)
   })
   output$kpi_overview_2 <- renderValueBox({
-    # TODO: Replace with a second dataset count (e.g., comma(nrow(ts_wide)))
-    valueBox("TODO", "Dataset 2 Clean Rows", color = "teal", width = NULL)
+    valueBox(comma(kpi_counties), "U.S. counties covered (QCEW 2024)", color = "teal", width = NULL)
   })
   output$kpi_overview_3 <- renderValueBox({
-    # TODO: Replace with a third high-level KPI (e.g., number of industries, metros, or years)
-    valueBox("TODO", "Groups / Time Span", color = "purple", width = NULL)
+    valueBox(paste0(kpi_months, " mo."), "Monthly time series (2015-2025)", color = "purple", width = NULL)
   })
 
-  output$audit_table <- renderTable({
-    # TODO (Task 2): Build a summary tibble of your real audit counts (raw vs. dropped vs. clean)
-    tibble(
-      `Audit Check` = c("TODO: Missing values / 2025-10-01 NAs", "TODO: Non-county / territory / o_group filter"),
-      Result        = c("Add your counts here", "Add your counts here")
-    )
-  }, striped = TRUE, width = "100%")
-
-  output$features_table <- renderTable({
-    # TODO (Task 2): List the derived features you engineered and what each measures
-    tibble(
-      Feature = c("TODO: Feature 1", "TODO: Feature 2"),
-      Meaning = c("Explain what Feature 1 measures", "Explain what Feature 2 measures")
-    )
-  }, striped = TRUE, width = "100%")
-
+  output$audit_table    <- renderTable({ audit_tbl },    striped = TRUE, width = "100%")
+  output$features_table <- renderTable({ features_tbl }, striped = TRUE, width = "100%")
+  
   # --- TAB 2 OUTPUTS (Interactive Explorer, Task 3 & 6+ Charts) --------------
   # TODO: Create a reactive() that filters your cleaned dataset using input$selected_industry / input$min_emp
   # filtered_data <- reactive({ ... })
@@ -737,3 +943,6 @@ server <- function(input, output, session) {
 # 4. LAUNCH THE APP
 # ==============================================================================
 shinyApp(ui, server)
+
+
+
