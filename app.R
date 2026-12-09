@@ -104,12 +104,11 @@ qcew_raw <- read_csv(
    col_types = cols(area_fips = col_character(), industry_code = col_character(), .default = col_guess()),
    show_col_types = FALSE
  )
-# ts_raw   <- read_csv("data/bls_timeseries.csv", show_col_types = FALSE)
-# oews_nat <- read_csv(
-#   "data/bls_oews_national.csv",
-#   col_types = cols(area = col_character(), occ_code = col_character(), .default = col_guess()),
-#   show_col_types = FALSE
-# )
+ ts_raw   <- read_csv("data/bls_timeseries.csv", show_col_types = FALSE)
+ oews_nat <- read_csv(
+"data/bls_oews_national.csv",
+col_types = cols(area = col_character(), occ_code = col_character(), .default = col_guess()),
+  show_col_types = FALSE )
 # oews_msa <- read_csv(
 #   "data/bls_oews_msa.csv",
 #   col_types = cols(area = col_character(), occ_code = col_character(), .default = col_guess()),
@@ -269,7 +268,6 @@ industry_lookup <- qcew_clean |>
 # Task 3, Part 2: Compare calculated weighted wages against official BLS wages
 task3_verification <- task3_tbl |>
   left_join(industry_lookup, by = "industry_clean") |>
-  left_join(bls_national, by = "industry_code") |>
   mutate(
     difference_dollars = weighted_avg - official_wage,
     difference_pct = 100 *
