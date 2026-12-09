@@ -379,6 +379,13 @@ industry_medians <- qcew_clean |>
   summarise(median_wage = median(annual_avg_wkly_wage), .groups = "drop") |>
   arrange(desc(median_wage))
 
+tukey_tbl <- as.data.frame(wage_tukey$industry_clean) |>
+  rownames_to_column("Comparison") |>
+  transmute(Comparison,
+            `Difference (log wage)` = round(diff, 3),
+            `% difference` = round(100 * (exp(diff) - 1)),
+            `Adj. p-value` = vapply(`p adj`, fmt_p, character(1)))
+
 # ---- Results table shown on Tab 3 -------------------------------------------
 hyp_tbl <- tibble(
   Test = c(
@@ -1042,8 +1049,9 @@ ui <- dashboardPage(
             p("Two tests support the data story. The Welch t-test asks whether inflation-adjusted hourly pay changed after COVID. ",
               "The one-way ANOVA asks whether average county weekly wages differ across the three industries. ",
               "Each row states H0 and H1, the test statistic, and what it means in plain English."),
-            tableOutput("hypothesis_test_table")
-          )
+            tableOutput("hypothesis_test_table"),
+            h5("Which industries differ? (Tukey HSD)"),
+            tableOutput("tukey_table")          )
         ),
 
         # Task 5B: Model Rationale & Goodness-of-Fit KPIs
@@ -1100,13 +1108,13 @@ ui <- dashboardPage(
             title = "Linear Trend Plot (geom_smooth(method = 'lm'))",
             status = "primary", solidHeader = TRUE, width = 6,
             plotOutput("lm_trend_plot", height = 330),
-            p(tags$b("Insight: "), "TODO: Interpret the direction and strength of your linear relationship.", style = "margin-top: 8px; color: #4a5568;")
+            p(tags$b("Insight: "), "The linear relation between (the log of) weekly wage and workers per establishment have a weak to moderate positve correlation across each industry. As the plot shows industry drives wage difference more than workplace size.", style = "margin-top: 8px; color: #4a5568;")
           ),
           box(
             title = "Residual Diagnostic Plot (Residuals vs. Fitted)",
             status = "primary", solidHeader = TRUE, width = 6,
             plotOutput("lm_resid_plot", height = 330),
-            p(tags$b("Diagnostics & Limitations: "), "TODO: Comment on linearity, spread, outliers, and omitted variables.", style = "margin-top: 8px; color: #4a5568;")
+            p(tags$b("Diagnostics & Limitations: "), "Residuals cluster around 0 so linear regression is reasonable. They begin to increase at higher end of fitted values so extrapolation will be unreliable if applied beyond fitted values.", style = "margin-top: 8px; color: #4a5568;")
           )
         )
       )
@@ -1203,6 +1211,7 @@ filtered_data <- reactive({qcew_clean |>
   # --- TAB 3A OUTPUT: STATISTICAL HYPOTHESIS TEST (Task 5A) ------------------
   output$hypothesis_test_table <- renderTable({ hyp_tbl }, striped = TRUE, width = "100%") #formatted earlier
 
+  output$tukey_table <- renderTable({ tukey_tbl }, striped = TRUE, width = "100%")
   # ============================================================================
   # TODO (STEP 7 - LAST, AFTER EDA): MODEL BUILDING (lm()), DIAGNOSTICS & PREDICT
   # ============================================================================
@@ -1223,13 +1232,17 @@ filtered_data <- reactive({qcew_clean |>
                         b[1], b["log_estabs"], b["log_wpe"])))
   })
   
+
   pred_res <- reactive({
+    req(input$pred_estabs, input$pred_estabs > 0, input$pred_wpe > 0)
     nd <- tibble(industry_clean = input$pred_industry,
                  log_estabs = log(input$pred_estabs),
                  log_wpe    = log(input$pred_wpe))
-    predict(wage_lm, nd, interval = "prediction") |> exp()
+    ci <- predict(wage_lm, nd, interval = "confidence") |> exp()
+    pi <- predict(wage_lm, nd, interval = "prediction") |> exp()
+    list(fit = ci[1, "fit"], ci_lwr = ci[1, "lwr"], ci_upr = ci[1, "upr"],
+         pi_lwr = pi[1, "lwr"], pi_upr = pi[1, "upr"])
   })
-
   
   observeEvent(input$pred_industry, {
     d <- filter(lm_df, industry_clean == input$pred_industry)
@@ -1265,17 +1278,24 @@ filtered_data <- reactive({qcew_clean |>
       ) |>
       select(Term, Estimate, `p-value`, `Plain-English Meaning`)
   }, striped = TRUE, width = "100%")
+  
+  
   output$pred_table <- renderTable({
     p <- pred_res()
     bench <- industry_medians$median_wage[industry_medians$industry_clean == input$pred_industry]
     tibble(
-      Metric = c("Predicted Weekly Wage", "95% Confidence Interval", "Benchmark Comparison"),
-      Value  = c(dollar(p[1, "fit"]),
-                 paste(dollar(p[1, "lwr"]), "to", dollar(p[1, "upr"])),
-                 sprintf("%+.0f%% vs. the %s median county wage (%s)",
-                         100 * (p[1, "fit"] / bench - 1), input$pred_industry, dollar(bench)))
+      Metric = c("Predicted Weekly Wage (typical county)",
+                 "95% Confidence Interval (average of such counties)",
+                 "95% Prediction Interval (a single county)",
+                 "Benchmark Comparison"),
+      Value = c(dollar(p$fit),
+                paste(dollar(p$ci_lwr), "to", dollar(p$ci_upr)),
+                paste(dollar(p$pi_lwr), "to", dollar(p$pi_upr)),
+                sprintf("%+.0f%% vs. the %s median county wage (%s)",
+                        100 * (p$fit / bench - 1), input$pred_industry, dollar(bench)))
     )
   }, striped = TRUE, width = "100%")
+  
   
   output$pred_plot <- renderPlot({
     p <- pred_res()
@@ -1283,11 +1303,13 @@ filtered_data <- reactive({qcew_clean |>
       filter(industry_clean == input$pred_industry) |>
       ggplot(aes(annual_avg_wkly_wage)) +
       geom_histogram(bins = 40, fill = "#93c5fd", color = "white") +
-      geom_vline(xintercept = p[1, "fit"], color = "#dc2626", linewidth = 1.2) +
+      geom_vline(xintercept = p$fit, color = "#dc2626", linewidth = 1.2) +
+      geom_vline(xintercept = c(p$pi_lwr, p$pi_upr), color = "#dc2626",
+                 linetype = "dashed") +
       scale_x_continuous(labels = dollar) +
       labs(x = "County weekly wage", y = "Counties",
            title = paste("Predicted wage vs.", input$pred_industry, "counties"),
-           subtitle = "Red line = model prediction") +
+           subtitle = "Solid line = prediction; dashed = 95% prediction interval") +
       theme_bls()
   }, res = 96)
 
