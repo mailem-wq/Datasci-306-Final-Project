@@ -1043,7 +1043,9 @@ ui <- dashboardPage(
           box(
             title = "Task 5A: Statistical Hypothesis Test (t.test, aov, chisq.test, or cor.test)",
             status = "warning", solidHeader = TRUE, width = 12,
-            p("TODO: State your H0 and H1 in plain English, show your test result, and explain what it means in everyday terms."),
+            p("Two tests support the data story. The Welch t-test asks whether inflation-adjusted hourly pay changed after COVID. ",
+              "The one-way ANOVA asks whether average county weekly wages differ across the three industries. ",
+              "Each row states H0 and H1, the test statistic, and what it means in plain English."),
             tableOutput("hypothesis_test_table")
           )
         ),
@@ -1270,11 +1272,16 @@ filtered_data <- reactive({qcew_clean |>
     nd <- tibble(industry_clean = input$pred_industry,
                  log_estabs = log(input$pred_estabs),
                  log_wpe    = log(input$pred_wpe))
-    predict(wage_lm, nd, interval = "confidence") |> exp()   # back to dollars/week
+    predict(wage_lm, nd, interval = "prediction") |> exp()
+  })
+
+  
+  observeEvent(input$pred_industry, {
+    d <- filter(lm_df, industry_clean == input$pred_industry)
+    updateNumericInput(session, "pred_estabs", value = round(median(d$annual_avg_estabs)))
+    updateSliderInput(session, "pred_wpe", value = round(2 * median(d$workers_per_estab)) / 2)
   })
   # --- END STEP 7 -------------------------------------------------------------
-  
-  
 
   output$kpi_r2 <- renderValueBox({
     valueBox(sprintf("%.3f", wage_glance$adj.r.squared), "Adjusted R²", color = "light-blue", width = NULL)
@@ -1328,12 +1335,13 @@ filtered_data <- reactive({qcew_clean |>
            subtitle = "Red line = model prediction") +
       theme_bls()
   }, res = 96)
+
   output$lm_trend_plot <- renderPlot({
-    ggplot(lm_df, aes(log_wpe, log_wkly_wage)) +
-      geom_point(alpha = 0.15) +
-      geom_smooth(method = "lm", color = "#dc2626") +
+    ggplot(lm_df, aes(log_wpe, log_wkly_wage, color = industry_clean)) +
+      geom_point(alpha = 0.12) +
+      geom_smooth(method = "lm", se = FALSE) +
       labs(x = "log(workers per establishment)", y = "log(weekly wage)",
-           title = "Wage vs. workplace size (all industries pooled)") +
+           color = NULL, title = "Wage vs. workplace size, by industry") +
       theme_bls()
   }, res = 96)
   
