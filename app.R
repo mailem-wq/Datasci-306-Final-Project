@@ -424,7 +424,213 @@ wpe_rng   <- quantile(lm_df$workers_per_estab, c(.01, .99)) |> round(1)
 
 
 # --- END STEP 2 --------------------------------------------------------------
+# ==============================================================================
+# CHART HELPERS (Task 4): data prep, plot and insight text for Charts 2-6
+# Plain functions so the server stays short and each chart is easy to explain.
+# ==============================================================================
+src_cap <- "Source: U.S. Bureau of Labor Statistics."
+wr_t <- function(x) str_wrap(x, 42)   # wrap titles
+wr_s <- function(x) str_wrap(x, 54)   # wrap subtitles
+wr_c <- function(x) str_wrap(x, 68)   # wrap captions
+mon_yr  <- function(d) format(d, "%b %Y")
+listing <- function(x) if (length(x) == 0) "none" else paste(x, collapse = ", ")
+covid_start <- as.Date("2020-03-01")
+gap_month   <- as.Date("2025-10-01")
 
+# ---- Chart 2: Indexed multi-series line (wages vs. price categories) ---------
+series_labels <- c(
+  Avg_Hourly_Earnings_Private = "Hourly earnings",
+  CPI_All_Items = "All-items prices", CPI_Shelter = "Shelter prices",
+  CPI_Food = "Food prices", CPI_Energy = "Energy prices"
+)
+
+indexed_df <- function(date_range, series) {
+  keep <- c("Avg_Hourly_Earnings_Private", series)
+  ts_wide |>
+    filter(date >= date_range[1], date <= date_range[2]) |>
+    select(date, all_of(keep)) |>
+    pivot_longer(-date, names_to = "metric", values_to = "value") |>
+    group_by(metric) |>
+    mutate(index = 100 * value / first(na.omit(value))) |>   # 100 = first month of the window
+    ungroup() |>
+    mutate(metric = factor(unname(series_labels[metric]), levels = unname(series_labels)))
+}
+
+chart_indexed <- function(date_range, series) {
+  d <- indexed_df(date_range, series)
+  validate(need(nrow(d) > 12, "Pick a date window of at least a year."))
+  cols <- c("Hourly earnings" = "#111827", "All-items prices" = "#6b7280", "Shelter prices" = "#d95f02",
+            "Food prices" = "#1b9e77", "Energy prices" = "#7570b3")
+  p <- ggplot(d, aes(date, index, color = metric, linewidth = metric == "Hourly earnings")) +
+    geom_hline(yintercept = 100, color = "grey70", linetype = "dotted") +
+    geom_line(na.rm = TRUE) +
+    scale_linewidth_manual(values = c(`TRUE` = 1.3, `FALSE` = 0.8), guide = "none") +
+    scale_color_manual(values = cols, name = NULL) +
+    guides(color = guide_legend(nrow = 2)) +
+    labs(title = wr_t("Did paychecks keep pace with prices?"),
+         subtitle = wr_s("Each line = 100 at the start of the selected window; higher = bigger cumulative increase"),
+         x = NULL, y = "Index (window start = 100)",
+         caption = wr_c("Source: U.S. Bureau of Labor Statistics. Dashed line: Oct 2025 CPI is missing (2025 funding lapse).")) +
+    theme_bls()
+  if (gap_month >= date_range[1] && gap_month <= date_range[2]) {
+    p <- p + geom_vline(xintercept = gap_month, linetype = "dashed", color = "grey50") +
+      annotate("text", x = gap_month, y = -Inf, label = "Oct 2025 missing", angle = 90,
+               vjust = -0.5, hjust = -0.05, size = 3, color = "grey35")
+  }
+  p
+}
+
+insight_indexed <- function(date_range, series) {
+  d <- indexed_df(date_range, series)
+  ends <- d |> group_by(metric) |> summarise(end = last(na.omit(index)), .groups = "drop")
+  w <- ends$end[ends$metric == "Hourly earnings"]
+  o <- ends |> filter(metric != "Hourly earnings") |> mutate(diff = w - end) |> arrange(diff)  # diff < 0: prices rose more than wages
+  if (nrow(o) == 0) return("Select at least one price series to compare with wages.")
+  items <- function(x) if (nrow(x) == 0) "none" else paste0(x$metric, " (", sprintf("%+.0f%%", x$end - 100), ")", collapse = ", ")
+  top <- o[1, ]    # price category that rose the most relative to wages
+  closing <- if (top$diff < 0) {
+    sprintf("%s outpaced paychecks the most, rising %.0f percentage points more than wages.", top$metric, -top$diff)
+  } else {
+    sprintf("No selected price category outpaced paychecks; %s came closest, still %.0f percentage points below wages.", top$metric, top$diff)
+  }
+  sprintf("Between %s and %s, hourly earnings rose %.0f%% in nominal terms. Wages ran ahead of: %s. Wages fell behind: %s. %s",
+          mon_yr(date_range[1]), mon_yr(date_range[2]), w - 100,
+          items(filter(o, diff > 0)), items(filter(o, diff <= 0)), closing)
+}
+
+# ---- Chart 3: Calendar heatmap (year x month) --------------------------------
+heat_choices <- c("Unemployment rate (%)" = "Unemployment_Rate_Pct",
+                  "Inflation: CPI year-over-year (%)" = "cpi_yoy_pct",
+                  "Wage growth: year-over-year (%)" = "wage_yoy_pct")
+
+heat_df <- function(col) ts_wide |> transmute(date, year, month_lbl, value = .data[[col]])
+
+chart_heatmap <- function(col) {
+  lab <- names(heat_choices)[match(col, heat_choices)]
+  d <- heat_df(col)
+  ggplot(d, aes(month_lbl, factor(year), fill = value)) +
+    geom_tile(color = "white", linewidth = 0.4) +
+    geom_text(data = filter(d, date == gap_month), aes(label = "n/a"), size = 3, color = "grey30") +
+    scale_fill_viridis_c(option = "C", na.value = "grey88", name = NULL) +
+    scale_y_discrete(limits = rev) +
+    labs(title = wr_t(paste0(lab, " by month")),
+         subtitle = wr_s("Each cell is one month; gray = no data"),
+         x = NULL, y = NULL,
+         caption = wr_c("Source: U.S. Bureau of Labor Statistics. Gray cells: Oct 2025 (2025 funding lapse) and, for year-over-year series, the first 12 months.")) +
+    theme_bls() +
+    theme(legend.position = "right", panel.grid = element_blank())
+}
+
+insight_heatmap <- function(col) {
+  lab <- names(heat_choices)[match(col, heat_choices)]
+  d <- heat_df(col) |> filter(!is.na(value))
+  hi <- d |> slice_max(value, n = 1, with_ties = FALSE)
+  lo <- d |> slice_min(value, n = 1, with_ties = FALSE)
+  sprintf("%s was highest in %s (%.1f) and lowest in %s (%.1f). The brightest cells show where the biggest shocks landed. Gray cells mean no data: October 2025 (the 2025 funding lapse)%s.",
+          lab, mon_yr(hi$date), hi$value, mon_yr(lo$date), lo$value,
+          if (col == "Unemployment_Rate_Pct") "" else " and the first 12 months, which have no prior year to compare with")
+}
+
+# ---- Chart 4: Small multiples (faceted lines) --------------------------------
+facet_df <- function(view, date_range) {
+  d <- ts_wide |> mutate(openings_rate = 100 * JOLTS_Job_Openings_k / Total_Nonfarm_Payrolls_k)
+  spec <- if (view == "turnover") {
+    c("Job openings" = "openings_rate", "Hires" = "hires_rate", "Quits" = "quits_rate", "Layoffs & discharges" = "layoffs_rate")
+  } else {
+    c("Unemployment rate (%)" = "Unemployment_Rate_Pct", "Inflation: CPI YoY (%)" = "cpi_yoy_pct",
+      "Core inflation YoY (%)" = "core_yoy_pct", "Wage growth YoY (%)" = "wage_yoy_pct")
+  }
+  d |>
+    filter(date >= date_range[1], date <= date_range[2]) |>
+    select(date, all_of(unname(spec))) |>
+    pivot_longer(-date, names_to = "col", values_to = "value") |>
+    mutate(panel = factor(names(spec)[match(col, spec)], levels = names(spec)))
+}
+
+chart_facets <- function(view, date_range) {
+  d <- facet_df(view, date_range)
+  validate(need(nrow(d) > 12, "Pick a date window of at least a year."))
+  p <- ggplot(d, aes(date, value)) +
+    geom_line(color = "#1d4ed8", linewidth = 0.9, na.rm = TRUE) +
+    facet_wrap(~ panel, scales = "free_y", ncol = 2) +
+    labs(title = wr_t(if (view == "turnover") "Job turnover over time" else "Unemployment, inflation and wages over time"),
+         subtitle = wr_s(if (view == "turnover") "Monthly JOLTS counts per 100 nonfarm jobs (each panel has its own scale). Dashed line = March 2020." else "Percent (each panel has its own scale). Dashed line = March 2020."),
+         x = NULL, y = if (view == "turnover") "Per 100 jobs" else "Percent",
+         caption = wr_c("Source: U.S. Bureau of Labor Statistics. Oct 2025 is missing (2025 funding lapse).")) +
+    theme_bls()
+  if (covid_start >= date_range[1] && covid_start <= date_range[2])
+    p <- p + geom_vline(xintercept = covid_start, linetype = "dashed", color = "grey45")
+  p
+}
+
+insight_facets <- function(view, date_range) {
+  d <- facet_df(view, date_range) |> filter(!is.na(value))
+  pk <- d |> group_by(panel) |> slice_max(value, n = 1, with_ties = FALSE) |> ungroup()
+  nowv <- d |> group_by(panel) |> slice_max(date, n = 1, with_ties = FALSE) |> ungroup()
+  sprintf("Peaks: %s. Latest values: %s. The dashed line marks March 2020, so you can see which series moved with the pandemic shock and which moved later.",
+          paste0(pk$panel, " ", sprintf("%.1f", pk$value), " (", mon_yr(pk$date), ")", collapse = "; "),
+          paste0(nowv$panel, " ", sprintf("%.1f", nowv$value), collapse = "; "))
+}
+
+# ---- Chart 5: Grouped bar (annual job turnover) -------------------------------
+annual_turnover_df <- function(date_range) {
+  ts_wide |>
+    filter(date >= date_range[1], date <= date_range[2]) |>
+    group_by(year) |>
+    summarise(Hires = mean(hires_rate, na.rm = TRUE), Quits = mean(quits_rate, na.rm = TRUE),
+              `Layoffs & discharges` = mean(layoffs_rate, na.rm = TRUE), .groups = "drop") |>
+    pivot_longer(-year, names_to = "type", values_to = "rate") |>
+    mutate(type = factor(type, levels = c("Hires", "Quits", "Layoffs & discharges")), year = factor(year))
+}
+
+chart_bars <- function(date_range) {
+  d <- annual_turnover_df(date_range)
+  validate(need(nrow(d) > 0, "Pick a date window."))
+  ggplot(d, aes(year, rate, fill = type)) +
+    geom_col(position = "dodge", width = 0.8) +
+    scale_fill_manual(values = c("Hires" = "#1b9e77", "Quits" = "#d95f02", "Layoffs & discharges" = "#7570b3"), name = NULL) +
+    labs(title = wr_t("Hiring, quitting and layoffs by year"),
+         subtitle = wr_s("Average monthly rate per 100 nonfarm jobs (partial years use the months in the window)"),
+         x = NULL, y = "Average per 100 jobs", caption = wr_c("Source: U.S. Bureau of Labor Statistics (JOLTS)")) +
+    theme_bls() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+}
+
+insight_bars <- function(date_range) {
+  d <- annual_turnover_df(date_range)
+  top <- d |> group_by(type) |> slice_max(rate, n = 1, with_ties = FALSE) |> ungroup()
+  sprintf("Highest annual averages: %s. Comparing the bars within a year shows whether workers were choosing to leave (quits) or being pushed out (layoffs) at that time.",
+          paste0(top$type, " in ", top$year, " (", sprintf("%.1f", top$rate), ")", collapse = "; "))
+}
+
+# ---- Chart 6: Ridgeline (county wage distributions by region) ----------------
+ridge_df <- function(industry, min_emp) {
+  qcew_clean |> filter(industry_clean == industry, annual_avg_emplvl >= min_emp, !is.na(region))
+}
+
+chart_ridges <- function(industry, min_emp) {
+  d <- ridge_df(industry, min_emp)
+  validate(need(nrow(d) > 20, "Too few counties: lower the minimum employment filter."))
+  ggplot(d, aes(annual_avg_wkly_wage, fct_rev(region), fill = region)) +
+    ggridges::geom_density_ridges(alpha = 0.8, scale = 1.1, quantile_lines = TRUE, quantiles = 2, color = "grey25") +
+    scale_x_log10(labels = label_dollar(accuracy = 1)) +
+    scale_fill_manual(values = c(Northeast = "#1b9e77", Midwest = "#d95f02", South = "#7570b3", West = "#e7298a"), guide = "none") +
+    labs(title = wr_t(paste0("County weekly wages by region: ", industry)),
+         subtitle = wr_s("Each ridge = distribution of county average weekly wages (log scale); line = regional median"),
+         x = "Average weekly wage ($, log scale)", y = NULL,
+         caption = wr_c("Source: U.S. Bureau of Labor Statistics, QCEW 2024 annual averages (private sector)")) +
+    theme_bls()
+}
+
+insight_ridges <- function(industry, min_emp) {
+  d <- ridge_df(industry, min_emp)
+  if (nrow(d) <= 20) return("Too few counties meet the minimum employment filter: lower it to see the regional comparison.")
+  m <- d |> group_by(region) |> summarise(med = median(annual_avg_wkly_wage), n = n(), .groups = "drop") |> arrange(desc(med))
+  sprintf("For %s, the region with the highest median county wage is the %s ($%s/wk) and the lowest is the %s ($%s/wk), a gap of %.0f%%. Wider ridges mean wages vary more from county to county; a long right tail means a few very high-wage counties. (%s counties shown.)",
+          industry, m$region[1], format(round(m$med[1]), big.mark = ","), m$region[nrow(m)],
+          format(round(m$med[nrow(m)]), big.mark = ","), 100 * (m$med[1] / m$med[nrow(m)] - 1), format(nrow(d), big.mark = ","))
+}
+# ==============================================================================
 
 # ==============================================================================
 # 3. USER INTERFACE (UI) - 3-TAB LAYOUT WITH ALL CSS PRE-BUILT
@@ -452,7 +658,15 @@ ui <- dashboardPage(
         class = "sidebar-filter-card",
         div(class = "sidebar-card-title", icon("sliders-h"), " Chart Filters"),
         selectInput("selected_industry", "Category / Sector Filter", choices = filter_choices),
-        sliderInput("min_emp", "Minimum County Employment", min = 0, max = 5000, value = 50, step = 50)
+        sliderInput("min_emp", "Minimum County Employment", min = 0, max = 5000, value = 50, step = 50),
+        sliderInput("date_range", "Date window (Charts 2-5)", min = min(ts_wide$date), max = max(ts_wide$date),
+                    value = c(min(ts_wide$date), max(ts_wide$date)), timeFormat = "%b %Y"),
+        checkboxGroupInput("price_series", "Price series vs. wages (Chart 2)",
+                           choices = c("Shelter" = "CPI_Shelter", "Food" = "CPI_Food", "Energy" = "CPI_Energy", "All items" = "CPI_All_Items"),
+                           selected = c("CPI_Shelter", "CPI_Food", "CPI_Energy")),
+        selectInput("heat_metric", "Heatmap metric (Chart 3)", choices = heat_choices),
+        radioButtons("facet_view", "Small multiples view (Chart 4)",
+                     choices = c("Job turnover" = "turnover", "Unemployment & inflation" = "macro"))
       )
     ),
 
@@ -960,17 +1174,31 @@ filtered_data <- reactive({qcew_clean |>
   
   
   
-  output$chart_2 <- renderPlot({ placeholder_plot("TODO: Add Chart 2 (e.g., Indexed Line or Histogram + Density)") }, res = 96)
+  # ---- Charts 2-6 (helpers are defined above the UI) -------------------------
+  output$chart_2 <- renderPlot({ chart_indexed(input$date_range, input$price_series) }, res = 96)
+  output$chart_2_insight <- renderUI({
+    p(tags$b("Insight: "), insight_indexed(input$date_range, input$price_series), style = "margin-top: 8px; color: #4a5568;")
+  })
   
+  output$chart_3 <- renderPlot({ chart_heatmap(input$heat_metric) }, res = 96)
+  output$chart_3_insight <- renderUI({
+    p(tags$b("Insight: "), insight_heatmap(input$heat_metric), style = "margin-top: 8px; color: #4a5568;")
+  })
   
+  output$chart_4 <- renderPlot({ chart_facets(input$facet_view, input$date_range) }, res = 96)
+  output$chart_4_insight <- renderUI({
+    p(tags$b("Insight: "), insight_facets(input$facet_view, input$date_range), style = "margin-top: 8px; color: #4a5568;")
+  })
   
+  output$chart_5 <- renderPlot({ chart_bars(input$date_range) }, res = 96)
+  output$chart_5_insight <- renderUI({
+    p(tags$b("Insight: "), insight_bars(input$date_range), style = "margin-top: 8px; color: #4a5568;")
+  })
   
-  
-  
-  output$chart_3 <- renderPlot({ placeholder_plot("TODO: Add Chart 3 (e.g., Calendar Heatmap or Faceted Small Multiples)") }, res = 96)
-  output$chart_4 <- renderPlot({ placeholder_plot("TODO: Add Chart 4 (e.g., Dumbbell Range or Horizontal Bar Chart)") }, res = 96)
-  output$chart_5 <- renderPlot({ placeholder_plot("TODO: Add Chart 5 (e.g., Scatter / Bubble Plot or State Density)") }, res = 96)
-  output$chart_6 <- renderPlot({ placeholder_plot("TODO: Add Chart 6 (e.g., Choropleth Map, Treemap, or Beeswarm Plot)") }, res = 96)
+  output$chart_6 <- renderPlot({ chart_ridges(input$selected_industry, input$min_emp) }, res = 96)
+  output$chart_6_insight <- renderUI({
+    p(tags$b("Insight: "), insight_ridges(input$selected_industry, input$min_emp), style = "margin-top: 8px; color: #4a5568;")
+  })
 
   # --- TAB 3A OUTPUT: STATISTICAL HYPOTHESIS TEST (Task 5A) ------------------
   output$hypothesis_test_table <- renderTable({ hyp_tbl }, striped = TRUE, width = "100%") #formatted earlier
