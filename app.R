@@ -266,22 +266,18 @@ tail(task3_tbl, 5)
 industry_lookup <- qcew_clean |>
   distinct(industry_code, industry_clean)
 
-# Task 3, Part 2: Compare calculated weighted wages against official BLS wages
-#task3_verification <- task3_tbl |>
-#  left_join(industry_lookup, by = "industry_clean") |>
-#  left_join(bls_national, by = "industry_code") |>
-#  mutate(
-#    difference_dollars = weighted_avg - official_wage,
- #   difference_pct = 100 *
-#      (weighted_avg - official_wage) / official_wage
-#  ) |>
-#  select(
-#    industry_clean,
-#    weighted_avg,
-#    official_wage,
-#    difference_dollars,
-#    difference_pct
-#  )
+# Official BLS national weekly wage (US000, private sector, 2024 annual). Fill in from the BLS QCEW Data Viewer.
+bls_national <- tribble(
+  ~industry_code, ~official_wage,
+  "51",    NA_real_,   # Information
+  "44_45", NA_real_,   # Retail Trade
+  "62",    NA_real_    # Healthcare & Social Assistance
+)
+task3_verification <- task3_tbl |>
+  left_join(industry_lookup, by = "industry_clean") |>
+  left_join(bls_national, by = "industry_code") |>
+  mutate(difference_dollars = weighted_avg - official_wage,
+         difference_pct = 100 * (weighted_avg - official_wage) / official_wage)
 
 # ---- D. AUDIT & FEATURE TABLES (shown on Tab 1) ------------------------------
 audit_tbl <- tribble(
@@ -428,6 +424,27 @@ wpe_rng   <- quantile(lm_df$workers_per_estab, c(.01, .99)) |> round(1)
 # CHART HELPERS (Task 4): data prep, plot and insight text for Charts 2-6
 # Plain functions so the server stays short and each chart is easy to explain.
 # ==============================================================================
+cor_pairs <- tribble(
+  ~Question,                          ~x,                      ~y,                ~Pair,
+  "Q1: wages vs. turnover",           "quits_to_layoffs",      "wage_yoy_pct",    "Quits-to-layoffs ratio vs. wage growth (YoY %)",
+  "Q2: inflation vs. layoffs",        "cpi_yoy_pct",           "layoffs_rate",    "Inflation (CPI YoY %) vs. layoffs rate",
+  "Q5: unemployment vs. inflation",   "Unemployment_Rate_Pct", "cpi_yoy_pct",     "Unemployment rate vs. inflation (CPI YoY %)"
+)
+cor_tbl <- cor_pairs |>
+  mutate(res = map2(x, y, \(xv, yv) {
+    d  <- ts_wide |> select(all_of(c(xv, yv))) |> drop_na()
+    ct <- cor.test(d[[1]], d[[2]])
+    tibble(r = unname(ct$estimate), p = ct$p.value, n = nrow(d))
+  })) |>
+  unnest(res) |>
+  mutate(
+    Strength  = case_when(abs(r) >= 0.7 ~ "strong", abs(r) >= 0.4 ~ "moderate", abs(r) >= 0.2 ~ "weak", TRUE ~ "very weak/none"),
+    Direction = if_else(r >= 0, "positive", "negative"),
+    Result = sprintf("r = %+.2f (%s, %s), n = %d, %s | %s", r, Strength, Direction, n,
+                     vapply(p, fmt_p, character(1)), vapply(p, decide, character(1)))
+  ) |>
+  select(Question, Pair, Result)
+
 src_cap <- "Source: U.S. Bureau of Labor Statistics."
 wr_t <- function(x) str_wrap(x, 42)   # wrap titles
 wr_s <- function(x) str_wrap(x, 54)   # wrap subtitles
@@ -973,10 +990,10 @@ ui <- dashboardPage(
         # Chart 1 + Task 3 Summary Table
         fluidRow(
           box(
-            title = "Chart 1 (Task 3 - Weighted vs. Unweighted): e.g., Violin + Boxplot + Weighted Mean",
+            title = "Chart 1 (Task 3): Typical County vs. Typical Worker by State",
             status = "primary", solidHeader = TRUE, width = 7,
             plotOutput("chart_1", height = 340),
-            p(tags$b("Insight: "), "TODO: Explain what Chart 1 reveals and note your BLS US000 verification check.", style = "margin-top: 8px; color: #4a5568;")
+            uiOutput("chart_1_insight")
           ),
           box(
             title = "Task 3 Summary Table (Typical County vs. Typical Worker)",
@@ -987,47 +1004,34 @@ ui <- dashboardPage(
 
         # Charts 2 & 3
         fluidRow(
-          box(
-            title = "Chart 2: TODO (e.g., Indexed Line or Histogram + Density)",
-            status = "primary", solidHeader = TRUE, width = 6,
-            plotOutput("chart_2", height = 330),
-            p(tags$b("Insight: "), "TODO: Write your plain-English insight for Chart 2.", style = "margin-top: 8px; color: #4a5568;")
-          ),
-          box(
-            title = "Chart 3: TODO (e.g., Calendar Heatmap or Faceted Small Multiples)",
-            status = "primary", solidHeader = TRUE, width = 6,
-            plotOutput("chart_3", height = 330),
-            p(tags$b("Insight: "), "TODO: Write your plain-English insight for Chart 3.", style = "margin-top: 8px; color: #4a5568;")
-          )
+          box(title = "Chart 2: Indexed Line - Wages vs. Shelter, Food & Energy Prices",
+              status = "primary", solidHeader = TRUE, width = 6,
+              plotOutput("chart_2", height = 330), uiOutput("chart_2_insight")),
+          box(title = "Chart 3: Calendar Heatmap - Unemployment, Inflation or Wage Growth",
+              status = "primary", solidHeader = TRUE, width = 6,
+              plotOutput("chart_3", height = 330), uiOutput("chart_3_insight"))
         ),
-
+        
         # Charts 4 & 5
         fluidRow(
-          box(
-            title = "Chart 4: TODO (e.g., Dumbbell Range Plot or Horizontal Bar Chart)",
-            status = "primary", solidHeader = TRUE, width = 6,
-            plotOutput("chart_4", height = 330),
-            p(tags$b("Insight: "), "TODO: Write your plain-English insight for Chart 4.", style = "margin-top: 8px; color: #4a5568;")
-          ),
-          box(
-            title = "Chart 5: TODO (e.g., Scatter / Bubble Plot or State Density)",
-            status = "primary", solidHeader = TRUE, width = 6,
-            plotOutput("chart_5", height = 330),
-            p(tags$b("Insight: "), "TODO: Write your plain-English insight for Chart 5.", style = "margin-top: 8px; color: #4a5568;")
-          )
+          box(title = "Chart 4: Small Multiples - Turnover or Unemployment & Inflation",
+              status = "primary", solidHeader = TRUE, width = 6,
+              plotOutput("chart_4", height = 330), uiOutput("chart_4_insight")),
+          box(title = "Chart 5: Grouped Bar - Hiring, Quits & Layoffs by Year",
+              status = "primary", solidHeader = TRUE, width = 6,
+              plotOutput("chart_5", height = 330), uiOutput("chart_5_insight"))
         ),
-
+        
         # Chart 6
         fluidRow(
-          box(
-            title = "Chart 6: TODO (e.g., Choropleth Map, Treemap, or Beeswarm Plot)",
-            status = "primary", solidHeader = TRUE, width = 12,
-            plotOutput("chart_6", height = 340),
-            p(tags$b("Insight: "), "TODO: Write your plain-English insight for Chart 6.", style = "margin-top: 8px; color: #4a5568;")
-          )
+          box(title = "Chart 6: Ridgeline - County Wages by Region",
+              status = "primary", solidHeader = TRUE, width = 12,
+              plotOutput("chart_6", height = 340), uiOutput("chart_6_insight"))
         )
       ),
-
+      
+      # =======================================================================
+      # TAB 3: HYPOTHESIS TEST, LINEAR MODEL (lm) & LIVE PREDICTOR (Task 5)
       # =======================================================================
       # TAB 3: HYPOTHESIS TEST, LINEAR MODEL (lm) & LIVE PREDICTOR (Task 5)
       # TODO (STEP 5): Update labels & prediction inputs to match your lm()
@@ -1139,38 +1143,79 @@ filtered_data <- reactive({qcew_clean |>
       industry_clean == input$selected_industry,
       annual_avg_emplvl >= input$min_emp
     )})
-
   output$kpi_total_emp <- renderValueBox({
-    # TODO: Compute a dynamic summary KPI from your reactive filtered dataset
-    valueBox("TODO", "Active Selection KPI 1", color = "light-blue", width = NULL)
+    d <- filtered_data()
+    valueBox(comma(sum(d$annual_avg_emplvl)), paste0("Jobs in ", input$selected_industry, " (", comma(nrow(d)), " counties)"),
+             color = "light-blue", width = NULL)
   })
   output$kpi_weighted_avg <- renderValueBox({
-    # TODO (Task 3): Compute your weighted average here (e.g., employment-weighted wage or workplace size)
-    valueBox("TODO", "Weighted Average (Task 3)", color = "teal", width = NULL)
+    d <- filtered_data()
+    val <- if (nrow(d) == 0) "n/a" else dollar(sum(d$total_annual_wages) / (52 * sum(d$annual_avg_emplvl)), accuracy = 1)
+    valueBox(val, "Typical WORKER: employment-weighted avg ($/wk)", color = "teal", width = NULL)
   })
   output$kpi_unweighted_med <- renderValueBox({
-    # TODO (Task 3): Compute your unweighted geographic median here
-    valueBox("TODO", "Unweighted Median (Task 3)", color = "purple", width = NULL)
+    d <- filtered_data()
+    val <- if (nrow(d) == 0) "n/a" else dollar(median(d$annual_avg_wkly_wage), accuracy = 1)
+    valueBox(val, "Typical COUNTY: unweighted median ($/wk)", color = "purple", width = NULL)
   })
-
+  
   output$task3_table <- renderTable({
-    # TODO (Task 3): Group by industry/category and compute unweighted median, weighted average, and % gap
-    task3_tbl
+    task3_verification |>
+      transmute(
+        Industry                    = industry_clean,
+        `Typical county (median)`   = dollar(unweighted_median, accuracy = 1),
+        `Typical worker (weighted)` = dollar(weighted_avg, accuracy = 1),
+        Gap                         = sprintf("%+.0f%%", gap_pct),
+        `BLS US000`                 = if_else(is.na(official_wage), "enter value", dollar(official_wage, accuracy = 1)),
+        `Ours vs. BLS`              = if_else(is.na(difference_pct), "-", sprintf("%+.1f%%", difference_pct))
+      )
   }, striped = TRUE, width = "100%")
-
-  # TODO: Replace each placeholder_plot(...) below with your real ggplot2 charts!
-  output$chart_1 <- renderPlot({ggplot(task3_tbl2, aes(unweighted_median, weighted_avg)) +
-  geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
-  geom_point(aes(size = counties), alpha = 0.7) +
-  geom_text(data = slice_max(task3_tbl2, abs(gap_pct), n = 8),
-            aes(label = state_abbr), vjust = -0.8, size = 2) +
-  labs(x = "Unweighted median county weekly wage",
-       y = "Employment-weighted average weekly wage",
-       size = "Counties",
-       title = "Typical county vs. where workers actually are") +
-  theme_minimal()} , res = 96)
   
+  state_gap <- reactive({
+    filtered_data() |>
+      group_by(state_abbr) |>
+      summarise(counties = n(), unweighted_median = median(annual_avg_wkly_wage),
+                weighted_avg = sum(total_annual_wages) / (52 * sum(annual_avg_emplvl)), .groups = "drop") |>
+      mutate(gap_pct = 100 * (weighted_avg / unweighted_median - 1))
+  })
   
+  output$chart_1 <- renderPlot({
+    d <- state_gap()
+    validate(need(nrow(d) >= 3, "Too few states: lower the minimum employment filter."))
+    ggplot(d, aes(unweighted_median, weighted_avg)) +
+      geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey50") +
+      geom_point(aes(size = counties), alpha = 0.7, color = "#1d4ed8") +
+      geom_text(data = slice_max(d, abs(gap_pct), n = 8, with_ties = FALSE), aes(label = state_abbr),
+                vjust = -1, size = 3, check_overlap = TRUE) +
+      scale_x_continuous(labels = label_dollar(accuracy = 1)) +
+      scale_y_continuous(labels = label_dollar(accuracy = 1)) +
+      labs(title = str_wrap(paste0("Typical county vs. typical worker: ", input$selected_industry), 50),
+           subtitle = str_wrap("Each dot is a state. Above the dashed line, the typical worker earns more than the typical county.", 60),
+           x = "Median county weekly wage ($)", y = "Employment-weighted avg weekly wage ($)", size = "Counties",
+           caption = str_wrap("Source: U.S. Bureau of Labor Statistics, QCEW 2024 annual averages (private sector).", 70)) +
+      theme_bls()
+  }, res = 96)
+  
+  output$chart_1_insight <- renderUI({
+    s <- state_gap(); req(nrow(s) >= 3)
+    hi <- slice_max(s, gap_pct, n = 3, with_ties = FALSE)
+    lo <- slice_min(s, gap_pct, n = 1, with_ties = FALSE)
+    n_above <- sum(s$weighted_avg > s$unweighted_median)
+    t3 <- task3_tbl
+    txt <- sprintf("For %s, the typical worker earns more than the typical county in %d of %d states. The biggest gaps are %s, where pay is concentrated in a few large, high-wage counties; %s has the smallest gap (%+.0f%%). Across industries the gap is largest for %s (%+.0f%%) and smallest for %s (%+.0f%%), which shows how strongly each industry's jobs cluster in particular places.",
+                   input$selected_industry, n_above, nrow(s),
+                   paste0(hi$state_abbr, " (", sprintf("%+.0f%%", hi$gap_pct), ")", collapse = ", "),
+                   lo$state_abbr, lo$gap_pct,
+                   t3$industry_clean[1], t3$gap_pct[1], t3$industry_clean[nrow(t3)], t3$gap_pct[nrow(t3)])
+    v <- task3_verification
+    bls <- if (all(is.na(v$official_wage))) {
+      "BLS US000 check: not entered yet (fill in bls_national near the top of app.R)."
+    } else {
+      sprintf("BLS US000 check: our county-built weighted averages differ from BLS's official national figures by %+.1f%% to %+.1f%%. A small gap is expected because counties with suppressed data (disclosure code N) are in BLS's national total but not in our file.",
+              min(v$difference_pct, na.rm = TRUE), max(v$difference_pct, na.rm = TRUE))
+    }
+    tagList(p(tags$b("Insight: "), txt, style = "margin-top: 8px; color: #4a5568;"), p(bls, style = "color: #4a5568;"))
+  })
   
   # ---- Charts 2-6 (helpers are defined above the UI) -------------------------
   output$chart_2 <- renderPlot({ chart_indexed(input$date_range, input$price_series) }, res = 96)
