@@ -897,7 +897,7 @@ ui <- dashboardPage(
 )
 
 # ==============================================================================
-# TODO (STEP 6): FILL IN YOUR SERVER LOGIC (REACTIVES, CHARTS, TABLES, PREDICT)
+# TODO (STEP 6): FILL IN YOUR SERVER LOGIC (REACTIVES, CHARTS, TABLES, PREDICT) - (This section is pretty much done - We just need to confirm what variables we want in each plot)
 # ==============================================================================
 server <- function(input, output, session) {
 
@@ -978,18 +978,171 @@ filtered_data <- reactive({qcew_clean |>
   theme_minimal()} , res = 96)
   
   
+ # TODO: Add Chart 2 (e.g., Indexed Line or Histogram + Density (DONE - The variables we're using need to be finalized)
   
-  output$chart_2 <- renderPlot({ placeholder_plot("TODO: Add Chart 2 (e.g., Indexed Line or Histogram + Density)") }, res = 96)
+  output$chart_2 <- renderPlot({indexed_data <- ts_wide |>
+    select(
+      date,
+      Avg_Hourly_Earnings_Private,
+      CPI_All_Items,
+      CPI_Shelter,
+      CPI_Food,
+      CPI_Energy
+    ) |>
+    pivot_longer(
+      cols = -date,
+      names_to = "metric",
+      values_to = "value"
+    ) |>
+    arrange(date) |>
+    group_by(metric) |>
+    mutate(index = 100 * value / first(value[!is.na(value)])) |>
+    ungroup()
+  
+  ggplot(indexed_data, aes(x = date, y = index, color = metric)) +
+    geom_line(linewidth = 0.9) +
+    geom_hline(yintercept = 100, linetype = "dashed") +
+    scale_color_discrete(
+      breaks = c(
+        "Avg_Hourly_Earnings_Private",
+        "CPI_All_Items",
+        "CPI_Shelter",
+        "CPI_Food",
+        "CPI_Energy"
+      ),
+      labels = c(
+        "Hourly Wages",
+        "Overall Inflation",
+        "Shelter",
+        "Food",
+        "Energy"
+      )
+    ) +
+    labs(
+      title = "Have Wages Kept Pace with Inflation?",
+      subtitle = "Growth relative to the beginning of the dataset",
+      x = "Year",
+      y = "Index (Base = 100)",
+      color = NULL,
+      caption = "Source: U.S. Bureau of Labor Statistics"
+    ) +
+    theme_bls()}, res = 96)
   
   
   
+  # TODO: Add Chart 3 (e.g., Calendar Heatmap or Faceted Small Multiples
+  output$chart_3 <- renderPlot({ggplot(ts_wide, aes(
+    x = month_lbl,
+    y = factor(year),
+    fill = Unemployment_Rate_Pct
+  )) +
+      geom_tile(color = "white") +
+      scale_fill_viridis_c(
+        option = "magma",
+        na.value = "grey80"
+      ) +
+      labs(
+        title = "U.S. Unemployment Over Time",
+        subtitle = "Monthly unemployment rates, 2015–2025",
+        x = "Month",
+        y = "Year",
+        fill = "Unemployment (%)",
+        caption = "Source: U.S. Bureau of Labor Statistics. Grey indicates missing data."
+      ) +
+      theme_bls() +
+      theme(legend.position = "right")}, res = 96)
   
   
   
-  output$chart_3 <- renderPlot({ placeholder_plot("TODO: Add Chart 3 (e.g., Calendar Heatmap or Faceted Small Multiples)") }, res = 96)
-  output$chart_4 <- renderPlot({ placeholder_plot("TODO: Add Chart 4 (e.g., Dumbbell Range or Horizontal Bar Chart)") }, res = 96)
-  output$chart_5 <- renderPlot({ placeholder_plot("TODO: Add Chart 5 (e.g., Scatter / Bubble Plot or State Density)") }, res = 96)
-  output$chart_6 <- renderPlot({ placeholder_plot("TODO: Add Chart 6 (e.g., Choropleth Map, Treemap, or Beeswarm Plot)") }, res = 96)
+  # TODO: Add Chart 4 (e.g., Dumbbell Range or Horizontal Bar Chart
+  output$chart_4 <- renderPlot({turnover_data <- ts_wide |>
+    group_by(year) |>
+    summarise(
+      Hires = mean(JOLTS_Hires_k, na.rm = TRUE),
+      Quits = mean(JOLTS_Quits_k, na.rm = TRUE),
+      Layoffs = mean(JOLTS_Layoffs_Discharges_k, na.rm = TRUE),
+      .groups = "drop"
+    ) |>
+    pivot_longer(
+      cols = c(Hires, Quits, Layoffs),
+      names_to = "metric",
+      values_to = "value"
+    )
+  
+  ggplot(turnover_data, aes(x = factor(year), y = value, fill = metric)) +
+    geom_col(position = "dodge") +
+    labs(
+      title = "Hiring, Quits, and Layoffs Over Time",
+      subtitle = "Average monthly job turnover by year",
+      x = "Year",
+      y = "Workers (thousands)",
+      fill = "Turnover Type",
+      caption = "Source: U.S. Bureau of Labor Statistics"
+    ) +
+    theme_bls()}, res = 96)
+  
+  
+  
+  # TODO: Add Chart 5 (e.g., Scatter / Bubble Plot or State Density
+  output$chart_5 <- renderPlot({wage_data <- qcew_clean |>
+    filter(annual_avg_emplvl >= input$min_emp)
+  
+  ggplot(wage_data, aes(
+    x = industry_clean,
+    y = annual_avg_wkly_wage,
+    fill = industry_clean
+  )) +
+    geom_violin(trim = TRUE, alpha = 0.6) +
+    geom_boxplot(width = 0.12, fill = "white",
+                 outlier.shape = NA) +
+    coord_flip() +
+    scale_y_continuous(labels = dollar) +
+    labs(
+      title = "County Wage Distributions by Industry",
+      subtitle = paste("Minimum county employment:", input$min_emp),
+      x = "Industry",
+      y = "Average Weekly Wage ($)",
+      caption = "Source: U.S. Bureau of Labor Statistics, 2024 QCEW"
+    ) +
+    theme_bls() +
+    theme(legend.position = "none")}, res = 96)
+  
+  
+  
+  #TODO: Add Chart 6 (e.g., Choropleth Map, Treemap, or Beeswarm Plot)
+  
+  output$chart_6 <- renderPlot({
+    
+  workplace_data <- filtered_data()
+  
+  validate(
+    need(nrow(workplace_data) >= 2,
+         "Not enough observations. Lower the employment threshold.")
+  )
+  ggplot(workplace_data, aes(x = workers_per_estab)) +
+    geom_histogram(
+      aes(y = after_stat(density)),
+      bins = 30,
+      fill = "steelblue",
+      color = "white",
+      alpha = 0.6
+    ) +
+    geom_density(color = "darkblue", linewidth = 1) +
+    geom_vline(
+      xintercept = median(workplace_data$workers_per_estab),
+      linetype = "dashed",
+      color = "red"
+    ) +
+    labs(
+      title = "Distribution of Workplace Size",
+      subtitle = paste("Selected industry:", input$selected_industry),
+      x = "Average Workers per Establishment",
+      y = "Density",
+      caption = "Source: U.S. Bureau of Labor Statistics, 2024 QCEW. Dashed line represents the county median."
+    ) +
+    theme_bls()}, res = 96)
+  
+  
 
   # --- TAB 3A OUTPUT: STATISTICAL HYPOTHESIS TEST (Task 5A) ------------------
   output$hypothesis_test_table <- renderTable({ hyp_tbl }, striped = TRUE, width = "100%") #formatted earlier
