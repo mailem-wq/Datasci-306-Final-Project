@@ -443,8 +443,11 @@ hyp_tbl <- tibble(
   ),
   `H0 vs. H1` = c(
     "H0: average real hourly pay is the same in 2015-2019 and 2021-2025. H1: the averages differ.",
-    paste0("H0: counties pay the same average weekly wage in every industry (", paste(industry_medians$industry_clean, collapse = ", "),
-           "). H1: at least one industry's average differs.")
+   # paste0("H0: counties pay the same average weekly wage in every industry (", paste(industry_medians$industry_clean, collapse = ", "),
+    #       "). H1: at least one industry's average differs.")
+    
+    paste0("H0: mean log weekly wages are equal across industries (", paste(industry_medians$industry_clean, collapse = ", "),
+           "). H1: at least one industry's mean log weekly wage differs.")
   ),
   `Statistic & p-value` = c(
     sprintf("t = %.2f, df = %.0f, %s | n = %d vs. %d months | Wilcoxon check: %s | %s",
@@ -571,36 +574,94 @@ insight_indexed <- function(date_range, series) {
 }
 
 # ---- Chart 3: Calendar heatmap (year x month) --------------------------------
-heat_choices <- c("Unemployment rate (%)" = "Unemployment_Rate_Pct",
-                  "Inflation: CPI year-over-year (%)" = "cpi_yoy_pct",
-                  "Wage growth: year-over-year (%)" = "wage_yoy_pct")
+heat_choices <- c(
+  "Unemployment rate (%)" = "Unemployment_Rate_Pct",
+  "Inflation: CPI year-over-year (%)" = "cpi_yoy_pct",
+  "Wage growth: year-over-year (%)" = "wage_yoy_pct"
+)
 
-heat_df <- function(col) ts_wide |> transmute(date, year, month_lbl, value = .data[[col]])
-
-chart_heatmap <- function(col) {
-  lab <- names(heat_choices)[match(col, heat_choices)]
-  d <- heat_df(col)
-  ggplot(d, aes(month_lbl, factor(year), fill = value)) +
-    geom_tile(color = "white", linewidth = 0.4) +
-    geom_text(data = filter(d, date == gap_month), aes(label = "n/a"), size = 3, color = "grey30") +
-    scale_fill_viridis_c(option = "C", na.value = "grey88", name = NULL) +
-    scale_y_discrete(limits = rev) +
-    labs(title = wr_t(paste0(lab, " by month")),
-         subtitle = wr_s("Each cell is one month; gray = no data"),
-         x = NULL, y = NULL,
-         caption = wr_c("Source: U.S. Bureau of Labor Statistics. Gray cells: Oct 2025 (2025 funding lapse) and, for year-over-year series, the first 12 months.")) +
-    theme_bls() +
-    theme(legend.position = "right", panel.grid = element_blank())
+heat_df <- function(col, date_range) {
+  ts_wide |>
+    filter(date >= date_range[1], date <= date_range[2]) |>
+    transmute(date, year, month_lbl, value = .data[[col]])
 }
 
-insight_heatmap <- function(col) {
+chart_heatmap <- function(col, date_range) {
+  
   lab <- names(heat_choices)[match(col, heat_choices)]
-  d <- heat_df(col) |> filter(!is.na(value))
+  d <- heat_df(col, date_range)
+  
+  ggplot(d, aes(month_lbl, factor(year), fill = value)) +
+    geom_tile(color = "white", linewidth = 0.4) +
+    geom_text(
+      data = filter(d, date == gap_month, is.na(value)),
+      aes(label = "n/a"), size = 3, color = "grey30"
+    ) +
+    scale_fill_viridis_c(
+      option = "C", na.value = "grey88", name = NULL
+    ) +
+    scale_y_discrete(limits = rev) +
+    labs(
+      title = wr_t(paste0(lab, " by month")),
+      subtitle = wr_s("Each cell is one month; gray = no data"),
+      x = NULL,
+      y = NULL,
+      caption = wr_c("Source: U.S. Bureau of Labor Statistics. Gray cells indicate unavailable observations.")
+    ) +
+    theme_bls() +
+    theme(
+      legend.position = "right",
+      panel.grid = element_blank()
+    )
+}
+
+insight_heatmap <- function(col, date_range) {
+  
+  all_data <- heat_df(col, date_range)
+  
+  lab <- names(heat_choices)[match(col, heat_choices)]
+  
+  d <- all_data |> filter(!is.na(value))
+  
+  if (nrow(d) == 0) {
+    return("No observations are available for the selected period.")
+  }
+  
   hi <- d |> slice_max(value, n = 1, with_ties = FALSE)
   lo <- d |> slice_min(value, n = 1, with_ties = FALSE)
-  sprintf("%s was highest in %s (%.1f) and lowest in %s (%.1f). The brightest cells show where the biggest shocks landed. Gray cells mean no data: October 2025 (the 2025 funding lapse)%s.",
-          lab, mon_yr(hi$date), hi$value, mon_yr(lo$date), lo$value,
-          if (col == "Unemployment_Rate_Pct") "" else " and the first 12 months, which have no prior year to compare with")
+  
+  missing_text <- c()
+  
+  if (any(is.na(all_data$value[all_data$date == gap_month]))) {
+    missing_text <- c(
+      missing_text,
+      "October 2025 (the 2025 funding lapse)"
+    )
+  }
+  
+  if (col != "Unemployment_Rate_Pct" &&
+      any(is.na(all_data$value[all_data$year == 2015]))) {
+    missing_text <- c(
+      missing_text,
+      "months in 2015 with no prior year to compare with"
+    )
+  }
+  
+  sprintf(
+    "%s was highest in %s (%.1f) and lowest in %s (%.1f). The brightest cells indicate the highest values. %s",
+    lab, mon_yr(hi$date), hi$value,
+    mon_yr(lo$date), lo$value,
+    if (length(missing_text) > 0) {
+      paste0(
+        "Gray cells mean no data: ",
+        paste(missing_text, collapse = " and "), "."
+      )
+    } else if (any(is.na(all_data$value))) {
+      "Gray cells indicate unavailable observations."
+    } else {
+      ""
+    }
+  )
 }
 
 # ---- Chart 4: Small multiples (faceted lines) --------------------------------
@@ -1289,10 +1350,13 @@ filtered_data <- reactive({qcew_clean |>
                    t3$industry_clean[1], t3$gap_pct[1], t3$industry_clean[nrow(t3)], t3$gap_pct[nrow(t3)])
     v <- task3_verification
     bls <- if (all(is.na(v$official_wage))) {
-      "BLS US000 check: data/bls_us000.csv not found (run fetch_bls_data.R to create it)."
+      "BLS US000 check: official national wage values have not yet been entered."
     } else {
-      sprintf("BLS US000 check: our county-built weighted averages differ from BLS's official national figures by %+.1f%% to %+.1f%%. A small gap is expected because counties with suppressed data (disclosure code N) are in BLS's national total but not in our file.",
-              min(v$difference_pct, na.rm = TRUE), max(v$difference_pct, na.rm = TRUE))
+      sprintf(
+        "BLS US000 Verification: Our county-level employment-weighted average wages differ from the official BLS national figures by %+.1f%% to %+.1f%%. These small discrepancies are expected because the BLS suppresses certain county-level employment and wage statistics to protect the confidentiality of individual businesses. These confidential observations are excluded from our county-level CSV but remain incorporated into the official BLS national dataset displayed on the BLS website. Despite these differences in data coverage, our calculated weighted averages closely align with the official national figures.",
+        min(v$difference_pct, na.rm = TRUE),
+        max(v$difference_pct, na.rm = TRUE)
+      )
     }
     tagList(p(tags$b("Insight: "), txt, style = "margin-top: 8px; color: #4a5568;"), p(bls, style = "color: #4a5568;"))
   })
@@ -1303,9 +1367,10 @@ filtered_data <- reactive({qcew_clean |>
     p(tags$b("Insight: "), insight_indexed(input$date_range, input$price_series), style = "margin-top: 8px; color: #4a5568;")
   })
   
-  output$chart_3 <- renderPlot({ chart_heatmap(input$heat_metric) }, res = 96)
+  output$chart_3 <- renderPlot({chart_heatmap(input$heat_metric, input$date_range)}, res = 96)
   output$chart_3_insight <- renderUI({
-    p(tags$b("Insight: "), insight_heatmap(input$heat_metric), style = "margin-top: 8px; color: #4a5568;")
+    p(tags$b("Insight: "),insight_heatmap(input$heat_metric, input$date_range), style = "margin-top: 8px; color: #4a5568;"
+    )
   })
   
   output$chart_4 <- renderPlot({ chart_facets(input$facet_view, input$date_range) }, res = 96)
@@ -1408,7 +1473,7 @@ filtered_data <- reactive({qcew_clean |>
     bench <- industry_medians$median_wage[industry_medians$industry_clean == input$pred_industry]
     tibble(
       Metric = c("Predicted Weekly Wage (typical county)",
-                 "95% Confidence Interval (average of such counties)",
+                 "95% Confidence Interval (geometric mean wage)",
                  "95% Prediction Interval (a single county)",
                  "Benchmark Comparison"),
       Value = c(dollar(p$fit),
@@ -1455,12 +1520,29 @@ filtered_data <- reactive({qcew_clean |>
       ". The lines are separate simple fits; the model uses one common slope plus an industry effect.")
   })
   
-  output$lm_resid_insight <- renderUI({
-    top <- wage_aug$.fitted >= quantile(wage_aug$.fitted, 0.9)
-    p(tags$b("Diagnostics & Limitations: "),
-      sprintf("Residual spread (SD) is %.2f for the highest 10%% of fitted values vs. %.2f for the rest, and the mean residual in that top group is %+.2f. A ratio far from 1 or a mean far from 0 signals unequal variance or curvature. The model omits cost of living and occupation mix, so it describes associations, not causes.",
-              sd(wage_aug$.resid[top]), sd(wage_aug$.resid[!top]), mean(wage_aug$.resid[top])))
-  })
+  output$lm_resid_insight <- renderUI({top <- wage_aug$.fitted >= quantile(wage_aug$.fitted, 0.9) # I improved this block to discuss outliers as well.
+    
+    # Identify potential outliers
+    standardized_residuals <- rstandard(wage_lm)
+    large_residuals <- sum(abs(standardized_residuals) > 3, na.rm = TRUE)
+    
+    outlier_percentage <- 100 * mean(abs(standardized_residuals) > 3,na.rm = TRUE)
+    
+    p(tags$b("Diagnostics & Limitations: "),sprintf(paste0(
+          "Residual spread (SD) is %.2f for the highest 10%% ",
+          "of fitted values vs. %.2f for the rest, and the ",
+          "mean residual in that top group is %+.2f. ",
+          "Differences in residual spread may indicate ",
+          "unequal variance, while systematic deviations ",
+          "from zero may indicate curvature. ",
+          "%d county-industry observations (%.2f%%) have ",
+          "absolute standardized residuals greater than 3, ",
+          "indicating potential outliers. These observations ",
+          "are retained because unusual wages may reflect ",
+          "genuine economic differences. ",
+          "The model omits cost of living and occupation mix, ",
+          "so it describes associations, not causes."
+        ),sd(wage_aug$.resid[top]), sd(wage_aug$.resid[!top]),mean(wage_aug$.resid[top]),large_residuals,outlier_percentage))})
   
   output$lm_resid_plot <- renderPlot({
     ggplot(wage_aug, aes(.fitted, .resid)) +
