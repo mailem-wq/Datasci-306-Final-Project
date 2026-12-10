@@ -1176,6 +1176,12 @@ ui <- dashboardPage(
           box(
             width = 12, status = "primary",
             h3("Task 5B: Linear Regression Model (lm) & Live Predictor", style = "margin-top: 0; font-weight: 600;"),
+            
+            p(tags$b("Research Question: "),
+              "How well can industry type, the number of establishments,
+  and average workplace size predict average weekly wages
+  across U.S. counties?"),
+            
             p("Model: log(weekly wage) ~ industry + log(establishments) + log(workers per establishment). ",
               "Wages are right-skewed, so the log scale makes the linear fit more appropriate, and a coefficient ",
               "on a logged predictor reads as a percent change.", style = "color: #4a5568;"),
@@ -1496,7 +1502,7 @@ filtered_data <- reactive({qcew_clean |>
                  linetype = "dashed", linewidth = 0.9) +
       scale_x_continuous(labels = dollar) +
       labs(x = "County weekly wage", y = "Counties",
-           title = paste("Predicted wage vs.", input$pred_industry, "counties"),
+           title = paste("Predicted vs. Actual County Wages:",input$pred_industry),
            subtitle = "Solid line = prediction; dashed = 95% prediction interval") +
       theme_bls()
   }, res = 96)
