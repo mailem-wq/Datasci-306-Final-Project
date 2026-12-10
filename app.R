@@ -1159,9 +1159,11 @@ ui <- dashboardPage(
           box(
             title = "Task 5A: Statistical Hypothesis Test (t.test, aov, chisq.test, or cor.test)",
             status = "warning", solidHeader = TRUE, width = 12,
-            p("Two tests support the data story. The Welch t-test asks whether inflation-adjusted hourly pay changed after COVID. ",
-              "The one-way ANOVA asks whether average county weekly wages differ across the three industries. ",
-              "Each row states H0 and H1, the test statistic, and what it means in plain English."),
+            p("The Welch two sample t-test check whether the average inflation adjusted hourly wage differs ",
+              "between 2015-2019 and 2021-2025. The one-way ANOVA tests whether the mean log weekly wages differs ",
+              "accross the three industries. ",
+              "Each test includes the null and alternative hypotheses, test statistics, p-values, and results based on ",
+              "a significance level of 0.05."),
             tableOutput("hypothesis_test_table"),
             h5("Which industries differ? (Tukey HSD)"),
             tableOutput("tukey_table"),
@@ -1183,8 +1185,10 @@ ui <- dashboardPage(
   across U.S. counties?"),
             
             p("Model: log(weekly wage) ~ industry + log(establishments) + log(workers per establishment). ",
-              "Wages are right-skewed, so the log scale makes the linear fit more appropriate, and a coefficient ",
-              "on a logged predictor reads as a percent change.", style = "color: #4a5568;"),
+              "Wages are right-skewed, so the log transformation helps reduce skewness. ",
+              "The coefficient on the logged predictor reads as a percent change. ",
+              "A 1% increase in a predictor is a associated with an approximately proportional ",
+              "percentage change in the weekly wages, holding the other predictors constant.", style = "color: #4a5568;"),
             uiOutput("lm_equation")
           )
         ),
