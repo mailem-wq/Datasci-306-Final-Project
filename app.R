@@ -288,21 +288,49 @@ tail(task3_tbl, 5)
 industry_lookup <- qcew_clean |>
   distinct(industry_code, industry_clean)
 
-# Official BLS national weekly wage (US000, private sector, 2024 annual)
-us000_file <- "data/bls_us000.csv"
-bls_national <- if (file.exists(us000_file)) {
-  read_csv(us000_file, col_types = cols(industry_code = col_character(), official_wage = col_double()))
-} else {
-  tibble(industry_code = character(), official_wage = double())
-}
-bls_national <- mutate(bls_national, industry_code = str_replace(industry_code, "-", "_"))
-industry_lookup <- mutate(industry_lookup, industry_code = str_replace(industry_code, "-", "_"))
+# # Official BLS national weekly wage (US000, private sector, 2024 annual) - edited by Mary: we might need to take the section out, there is a problem with US000
+# us000_file <- "data/bls_us000.csv"
+# bls_national <- if (file.exists(us000_file)) {
+#   read_csv(us000_file, col_types = cols(industry_code = col_character(), official_wage = col_double()))
+# } else {
+#   tibble(industry_code = character(), official_wage = double())
+# }
+# bls_national <- mutate(bls_national, industry_code = str_replace(industry_code, "-", "_"))
+# industry_lookup <- mutate(industry_lookup, industry_code = str_replace(industry_code, "-", "_"))
+# 
+# task3_verification <- task3_tbl |>
+#   left_join(industry_lookup, by = "industry_clean") |>
+#   left_join(bls_national, by = "industry_code") |>
+#   mutate(difference_dollars = weighted_avg - official_wage,
+#          difference_pct = 100 * (weighted_avg - official_wage) / official_wage)
 
+
+# ---- TASK 3 PART 2: Official BLS National Verification ----
+
+# Match industry names with industry codes
+industry_lookup <- qcew_clean |>
+  distinct(industry_code, industry_clean) |>
+  mutate(industry_code = str_replace(industry_code, "-", "_"))
+
+# Official national average weekly wages
+# Source: https://www.bls.gov/cew/data-viewer.htm
+# Year: 2024, Annual, Private sector, United States (US000)
+
+bls_national <- tibble(
+  industry_code = c("44_45", "51", "62"),
+  official_wage = c(809, 3355, 1243)
+)
+
+# Compare calculated wages against official BLS figures
 task3_verification <- task3_tbl |>
   left_join(industry_lookup, by = "industry_clean") |>
   left_join(bls_national, by = "industry_code") |>
-  mutate(difference_dollars = weighted_avg - official_wage,
-         difference_pct = 100 * (weighted_avg - official_wage) / official_wage)
+  mutate(
+    difference_dollars = weighted_avg - official_wage,
+    difference_pct = 100 * (weighted_avg - official_wage) /
+      official_wage
+  )
+
 
 # ---- D. AUDIT & FEATURE TABLES (shown on Tab 1) ------------------------------
 audit_tbl <- tribble(
