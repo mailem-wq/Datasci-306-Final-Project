@@ -997,7 +997,7 @@ ui <- dashboardPage(
           box(
             title = "Chart 1 (Task 3): Typical County vs. Typical Worker by State",
             status = "primary", solidHeader = TRUE, width = 7,
-            plotOutput("chart_1", height = 340),
+            plotOutput("chart_1", height = 500),
             uiOutput("chart_1_insight")
           ),
           box(
@@ -1194,18 +1194,36 @@ filtered_data <- reactive({qcew_clean |>
   output$chart_1 <- renderPlot({
     d <- state_gap()
     validate(need(nrow(d) >= 3, "Too few states: lower the minimum employment filter."))
-    ggplot(d, aes(unweighted_median, weighted_avg)) +
-      geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey50") +
-      geom_point(aes(size = counties), alpha = 0.7, color = "#1d4ed8") +
-      geom_text(data = slice_max(d, abs(gap_pct), n = 8, with_ties = FALSE), aes(label = state_abbr),
-                vjust = -1, size = 3, check_overlap = TRUE) +
-      scale_x_continuous(labels = label_dollar(accuracy = 1)) +
-      scale_y_continuous(labels = label_dollar(accuracy = 1)) +
-      labs(title = str_wrap(paste0("Typical county vs. typical worker: ", input$selected_industry), 50),
-           subtitle = str_wrap("Each dot is a state. Above the dashed line, the typical worker earns more than the typical county.", 60),
-           x = "Median county weekly wage ($)", y = "Employment-weighted avg weekly wage ($)", size = "Counties",
-           caption = str_wrap("Source: U.S. Bureau of Labor Statistics, QCEW 2024 annual averages (private sector).", 70)) +
-      theme_bls()
+    # tile map: each state's square sits roughly where the state is
+    grid <- tibble(
+      state_abbr = c("AK","ME", "VT","NH", "WA","ID","MT","ND","MN","IL","WI","MI","NY","MA",
+                     "OR","NV","WY","SD","IA","IN","OH","PA","NJ","CT","RI",
+                     "CA","UT","CO","NE","MO","KY","WV","VA","MD","DE",
+                     "AZ","NM","KS","AR","TN","NC","SC","DC", "OK","LA","MS","AL","GA", "HI","TX","FL"),
+      col = c(0,11, 10,11, 1:10, 1:11, 1:10, 2:9, 4:8, 0,4,9),
+      row = rep(0:7, times = c(2, 2, 10, 11, 10, 8, 5, 3))
+    ) |>
+      left_join(d, by = "state_abbr") |>
+      mutate(label = paste0(state_abbr, "\n", if_else(is.na(gap_pct), "n/a", sprintf("%+.0f%%", gap_pct))),
+             dark  = !is.na(gap_pct) & abs(gap_pct) > 0.55 * max(abs(gap_pct), na.rm = TRUE))
+    top <- max(abs(grid$gap_pct), na.rm = TRUE)
+    
+    ggplot(grid, aes(col, row)) +
+      geom_tile(aes(fill = gap_pct), width = 0.94, height = 0.94) +
+      geom_text(aes(label = label, color = dark), size = 3.1, lineheight = 0.95, fontface = "bold") +
+      scale_fill_gradient2(low = "#b91c1c", mid = "#f1f5f9", high = "#1e3a8a", midpoint = 0,
+                           limits = c(-top, top), na.value = "grey85", guide = "none") +
+      scale_color_manual(values = c(`FALSE` = "#111827", `TRUE` = "white"), guide = "none") +
+      scale_y_reverse() +
+      coord_equal() +
+      labs(title = str_wrap(paste0("Typical worker vs. typical county: ", input$selected_industry), 55),
+           subtitle = str_wrap("How much more the typical worker earns than the typical county. Darker blue = bigger gap; red = the county figure is higher.", 70),
+           caption = "Source: U.S. Bureau of Labor Statistics, QCEW 2024 (private sector).") +
+      theme_void(base_size = 12) +
+      theme(plot.title = element_text(face = "bold"),
+            plot.subtitle = element_text(color = "#4a5568", margin = margin(t = 4, b = 8)),
+            plot.caption = element_text(color = "#718096", hjust = 0),
+            plot.margin = margin(10, 10, 10, 10))
   }, res = 96)
   
   output$chart_1_insight <- renderUI({
