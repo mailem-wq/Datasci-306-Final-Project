@@ -41,16 +41,38 @@ library(scales)
 library(broom)
 
 # Shared colorblind-safe ggplot2 theme (feel free to customize)
+# ---- Shared color system (colorblind-safe, WCAG-minded) ---------------------
+pal <- list(
+  primary  = "#1d4ed8",   # your existing blue; ~6.7:1 on white
+  neutral  = "#6b7280",   # reference lines, de-emphasized data (~4.8:1)
+  text     = "#374151",
+  grid     = "#e5e7eb",
+  pos      = "#0072B2",   # above / increase (blue)
+  neg      = "#D55E00",   # below / decrease (vermillion)
+  mid      = "#f7f7f7"
+)
+
+# Categorical: Okabe-Ito, ordered for contrast; yellow omitted (fails on white)
+cat_pal <- c("#0072B2", "#E69F00", "#009E73", "#D55E00", "#56B4E9", "#CC79A7", "#4b5563")
+
+scale_color_cat <- function(...) scale_color_manual(values = cat_pal, ...)
+scale_fill_cat  <- function(...) scale_fill_manual(values = cat_pal, ...)
+
+# Sequential (heatmaps, ridges filled by value): viridis is perceptually uniform + CVD-safe
+scale_fill_seq  <- function(...) scale_fill_viridis_c(option = "viridis", end = 0.95, ...)
+
+# Diverging (gaps, % change): blue <-> vermillion through a light neutral
+scale_fill_div  <- function(...) scale_fill_gradient2(low = pal$neg, mid = pal$mid, high = pal$pos, midpoint = 0, ...)
 theme_bls <- function(base_size = 12) {
   theme_minimal(base_size = base_size) +
     theme(
-      plot.title       = element_text(face = "bold", size = base_size + 1.5, margin = margin(b = 4)),
-      plot.subtitle    = element_text(color = "#4a5568", size = base_size - 0.8, margin = margin(b = 8)),
-      plot.caption     = element_text(color = "#718096", size = base_size - 2.5, hjust = 0, margin = margin(t = 8)),
+      text             = element_text(color = pal$text),
+      plot.title       = element_text(face = "bold", color = "#111827"),
+      plot.subtitle    = element_text(color = pal$text),
+      plot.caption     = element_text(color = pal$neutral, size = base_size - 3),
       panel.grid.minor = element_blank(),
-      strip.text       = element_text(face = "bold", size = base_size - 0.8),
-      legend.position  = "top",
-      plot.margin      = margin(10, 18, 10, 10)
+      panel.grid.major = element_line(color = pal$grid),
+      legend.position  = "bottom"
     )
 }
 
@@ -1347,31 +1369,35 @@ filtered_data <- reactive({qcew_clean |>
     qcew_clean |>
       filter(industry_clean == input$pred_industry) |>
       ggplot(aes(annual_avg_wkly_wage)) +
-      geom_histogram(bins = 40, fill = "#93c5fd", color = "white") +
-      geom_vline(xintercept = p$fit, color = "#dc2626", linewidth = 1.2) +
-      geom_vline(xintercept = c(p$pi_lwr, p$pi_upr), color = "#dc2626",
-                 linetype = "dashed") +
+      geom_histogram(bins = 40, fill = pal$neutral, alpha = 0.35, color = "white") +
+      geom_vline(xintercept = p$fit, color = pal$neg, linewidth = 1.2) +
+      geom_vline(xintercept = c(p$pi_lwr, p$pi_upr), color = pal$neg,
+                 linetype = "dashed", linewidth = 0.9) +
       scale_x_continuous(labels = dollar) +
       labs(x = "County weekly wage", y = "Counties",
            title = paste("Predicted wage vs.", input$pred_industry, "counties"),
            subtitle = "Solid line = prediction; dashed = 95% prediction interval") +
       theme_bls()
   }, res = 96)
-
+  
   output$lm_trend_plot <- renderPlot({
-    ggplot(lm_df, aes(log_wpe, log_wkly_wage, color = industry_clean)) +
+    ggplot(lm_df, aes(log_wpe, log_wkly_wage, color = industry_clean,
+                      linetype = industry_clean)) +
       geom_point(alpha = 0.12) +
-      geom_smooth(method = "lm", se = FALSE) +
+      geom_smooth(method = "lm", se = FALSE, linewidth = 1.1) +
+      scale_color_cat() +
       labs(x = "log(workers per establishment)", y = "log(weekly wage)",
-           color = NULL, title = "Wage vs. workplace size, by industry") +
+           color = NULL, linetype = NULL,
+           title = "Wage vs. workplace size, by industry") +
+      guides(color = guide_legend(override.aes = list(alpha = 1, linewidth = 1.2))) +
       theme_bls()
   }, res = 96)
   
   output$lm_resid_plot <- renderPlot({
     ggplot(wage_aug, aes(.fitted, .resid)) +
-      geom_point(alpha = 0.15) +
-      geom_hline(yintercept = 0, color = "#dc2626") +
-      geom_smooth(se = FALSE, color = "#2563eb") +
+      geom_point(alpha = 0.15, color = pal$neutral) +
+      geom_hline(yintercept = 0, color = pal$neg, linewidth = 0.9) +
+      geom_smooth(se = FALSE, color = pal$pos, linewidth = 1.1) +
       labs(x = "Fitted log wage", y = "Residual", title = "Residuals vs. fitted") +
       theme_bls()
   }, res = 96)
