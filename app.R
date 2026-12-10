@@ -266,13 +266,16 @@ tail(task3_tbl, 5)
 industry_lookup <- qcew_clean |>
   distinct(industry_code, industry_clean)
 
-# Official BLS national weekly wage (US000, private sector, 2024 annual). Fill in from the BLS QCEW Data Viewer.
-bls_national <- tribble(
-  ~industry_code, ~official_wage,
-  "51",    NA_real_,   # Information
-  "44_45", NA_real_,   # Retail Trade
-  "62",    NA_real_    # Healthcare & Social Assistance
-)
+# Official BLS national weekly wage (US000, private sector, 2024 annual)
+us000_file <- "data/bls_us000.csv"
+bls_national <- if (file.exists(us000_file)) {
+  read_csv(us000_file, col_types = cols(industry_code = col_character(), official_wage = col_double()))
+} else {
+  tibble(industry_code = character(), official_wage = double())
+}
+bls_national <- mutate(bls_national, industry_code = str_replace(industry_code, "-", "_"))
+industry_lookup <- mutate(industry_lookup, industry_code = str_replace(industry_code, "-", "_"))
+
 task3_verification <- task3_tbl |>
   left_join(industry_lookup, by = "industry_clean") |>
   left_join(bls_national, by = "industry_code") |>
@@ -414,11 +417,6 @@ hyp_tbl <- tibble(
 lm_df <- qcew_clean |>
   mutate(log_estabs = log(annual_avg_estabs),
          log_wpe    = log(workers_per_estab))
-
-wage_lm      <- lm(log_wkly_wage ~ industry_clean + log_estabs + log_wpe, data = lm_df)
-wage_glance  <- broom::glance(wage_lm)
-wage_tidy    <- broom::tidy(wage_lm)
-wage_aug     <- broom::augment(wage_lm, data = lm_df)
 
 # Slider ranges taken from the data (1st-99th percentile) so users can't extrapolate wildly
 estab_rng <- quantile(lm_df$annual_avg_estabs, c(.01, .99)) |> round()
@@ -700,7 +698,7 @@ ui <- dashboardPage(
       div(
         class = "sidebar-filter-card",
         div(class = "sidebar-card-title", icon("chart-line"), " Task 5 Model Summary"),
-        p("After exploring the EDA charts, inspect your hypothesis test, fit lm() in STEP 7, review diagnostics, and test live predictions on this tab.",
+        p("Hypothesis tests, the linear model, its diagnostics and a live wage predictor.",
           style = "font-size: 12px; color: #475569; margin-bottom: 0;")
       )
     ),
@@ -943,14 +941,14 @@ ui <- dashboardPage(
         fluidRow(
           box(
             width = 12, status = "primary",
-            h3("TODO: Your Project Title Here (BLS Labor Market Data Story)", style = "margin-top: 0; font-weight: 600;"),
-            p("TODO: Briefly state your Task 1 Focus Area (e.g., Wages/Inflation/Turnover, Industry Spotlight, Geographic Divide, or Career Earnings) and which 2+ BLS datasets you are analyzing.",
+            h3("Where Work Pays: Wages, Inflation and Turnover", style = "margin-top: 0; font-weight: 600;"),
+            p("Focus: whether pay kept up with prices, how it moved with job turnover, and where it differs. Data: the BLS monthly time series (2015-2025) and QCEW county wages by industry (2024).",
               style = "color: #4a5568;"),
             tags$ol(
               tags$li("What is the relationship between wages and job turnover?"),
-              tags$li("Is there a relationship between inflation and layoffs? (Explored by industry)"),
-              tags$li("How much do average county weekly wages differ across Information/Tech, Healthcare and Retail, and are those differences statistically significant? Does job turnover follow the same trend or not?"),
-              tags$li("Did wage growth keep pace with Shelter, Food and Energy inflation, and which category outpaced paychecks the most? Was covid a significant factor to any patterns?"),
+              tags$li("Is there a relationship between inflation and the national layoffs rate?"),
+              tags$li("How much do average county weekly wages differ across Information/Tech, Healthcare and Retail, and are those differences statistically significant?"),
+              tags$li("Did wage growth keep pace with Shelter, Food and Energy inflation, and which category outpaced paychecks the most? Was COVID a significant factor in any patterns?"),
               tags$li("What is the relationship between unemployment and inflation? ")
             )
           )
@@ -968,13 +966,13 @@ ui <- dashboardPage(
           box(
             title = "Data Cleaning & Audit Summary (Task 2)",
             status = "warning", solidHeader = TRUE, width = 6,
-            p("TODO: Summarize how you handled missing values (e.g., 2025-10-01 NAs or OEWS suppression), non-county 000/999 rows, territories, and o_group filtering."),
+            p("The missing Oct 2025 month is kept as NA so year-over-year lags stay aligned. Statewide and unknown-county rows, territories and non-positive values are removed from QCEW. OEWS files are not used."),
             tableOutput("audit_table")
           ),
           box(
             title = "Engineered Features Summary (Task 2)",
             status = "success", solidHeader = TRUE, width = 6,
-            p("TODO: List the derived features you created (e.g., Real_Wage, workers_per_estab, spread_ratio, Metro Pay Premium)."),
+            p("Variables derived from the raw BLS columns and used in the charts, tests and model."),
             tableOutput("features_table")
           )
         )
@@ -1055,7 +1053,11 @@ ui <- dashboardPage(
               "Each row states H0 and H1, the test statistic, and what it means in plain English."),
             tableOutput("hypothesis_test_table"),
             h5("Which industries differ? (Tukey HSD)"),
-            tableOutput("tukey_table")          )
+            tableOutput("tukey_table"),
+            h5("Correlation tests for research questions 1, 2 and 5 (cor.test)"),
+            p("H0: the two monthly series have no linear correlation (r = 0). H1: r is not 0. Decision at alpha = 0.05."),
+            tableOutput("cor_table"),
+            p("Caveat: correlation is not causation. Monthly values are autocorrelated and 2020 is an extreme year, so these p-values are optimistic."))
         ),
 
         # Task 5B: Model Rationale & Goodness-of-Fit KPIs
@@ -1112,13 +1114,13 @@ ui <- dashboardPage(
             title = "Linear Trend Plot (geom_smooth(method = 'lm'))",
             status = "primary", solidHeader = TRUE, width = 6,
             plotOutput("lm_trend_plot", height = 330),
-            p(tags$b("Insight: "), "The linear relation between (the log of) weekly wage and workers per establishment have a weak to moderate positve correlation across each industry. As the plot shows industry drives wage difference more than workplace size.", style = "margin-top: 8px; color: #4a5568;")
+            uiOutput("lm_trend_insight")
           ),
           box(
             title = "Residual Diagnostic Plot (Residuals vs. Fitted)",
             status = "primary", solidHeader = TRUE, width = 6,
             plotOutput("lm_resid_plot", height = 330),
-            p(tags$b("Diagnostics & Limitations: "), "Residuals cluster around 0 so linear regression is reasonable. They begin to increase at higher end of fitted values so extrapolation will be unreliable if applied beyond fitted values.", style = "margin-top: 8px; color: #4a5568;")
+            uiOutput("lm_resid_insight")
           )
         )
       )
@@ -1219,7 +1221,7 @@ filtered_data <- reactive({qcew_clean |>
                    t3$industry_clean[1], t3$gap_pct[1], t3$industry_clean[nrow(t3)], t3$gap_pct[nrow(t3)])
     v <- task3_verification
     bls <- if (all(is.na(v$official_wage))) {
-      "BLS US000 check: not entered yet (fill in bls_national near the top of app.R)."
+      "BLS US000 check: data/bls_us000.csv not found (run fetch_bls_data.R to create it)."
     } else {
       sprintf("BLS US000 check: our county-built weighted averages differ from BLS's official national figures by %+.1f%% to %+.1f%%. A small gap is expected because counties with suppressed data (disclosure code N) are in BLS's national total but not in our file.",
               min(v$difference_pct, na.rm = TRUE), max(v$difference_pct, na.rm = TRUE))
@@ -1257,6 +1259,7 @@ filtered_data <- reactive({qcew_clean |>
   output$hypothesis_test_table <- renderTable({ hyp_tbl }, striped = TRUE, width = "100%") #formatted earlier
 
   output$tukey_table <- renderTable({ tukey_tbl }, striped = TRUE, width = "100%")
+  output$cor_table <- renderTable({ cor_tbl }, striped = TRUE, width = "100%")
   # ============================================================================
   # TODO (STEP 7 - LAST, AFTER EDA): MODEL BUILDING (lm()), DIAGNOSTICS & PREDICT
   # ============================================================================
@@ -1271,6 +1274,11 @@ filtered_data <- reactive({qcew_clean |>
   #   my_lm_aug    <- broom::augment(my_lm, data = your_clean_df)
   # --- YOUR CODE HERE (STEP 7: Fit lm() Model) --------------------------------
 
+  wage_lm     <- lm(log_wkly_wage ~ industry_clean + log_estabs + log_wpe, data = lm_df)
+  wage_glance <- broom::glance(wage_lm)
+  wage_tidy   <- broom::tidy(wage_lm)
+  wage_aug    <- broom::augment(wage_lm, data = lm_df)
+  
   output$lm_equation <- renderUI({
     b <- coef(wage_lm)
     p(tags$code(sprintf("log(wage) = %.2f + industry effect + %.3f·log(estabs) + %.3f·log(workers/estab)",
@@ -1297,7 +1305,7 @@ filtered_data <- reactive({qcew_clean |>
   # --- END STEP 7 -------------------------------------------------------------
 
   output$kpi_r2 <- renderValueBox({
-    valueBox(sprintf("%.3f", wage_glance$adj.r.squared), "Adjusted R²", color = "light-blue", width = NULL)
+    valueBox(sprintf("%.3f / %.3f", wage_glance$r.squared, wage_glance$adj.r.squared), "R² / Adjusted R²", color = "light-blue", width = NULL)
   })
   output$kpi_n <- renderValueBox({
     valueBox(comma(wage_glance$nobs), "Model Sample Size (N)", color = "teal", width = NULL)
@@ -1312,6 +1320,8 @@ filtered_data <- reactive({qcew_clean |>
       mutate(
         Term = str_remove(term, "industry_clean"),
         Estimate = round(estimate, 3),
+        `Std. Error` = round(std.error, 4),
+        `t-statistic` = round(statistic, 2),
         `p-value` = vapply(p.value, fmt_p, character(1)),
         `Plain-English Meaning` = case_when(
           term == "(Intercept)" ~ paste0("Baseline log wage for ", ref, " when the logged predictors equal 0"),
@@ -1321,7 +1331,7 @@ filtered_data <- reactive({qcew_clean |>
                          if_else(estimate >= 0, "higher", "lower"), ref)
         )
       ) |>
-      select(Term, Estimate, `p-value`, `Plain-English Meaning`)
+      select(Term, Estimate, `Std. Error`, `t-statistic`, `p-value`, `Plain-English Meaning`)
   }, striped = TRUE, width = "100%")
   
   
@@ -1366,6 +1376,19 @@ filtered_data <- reactive({qcew_clean |>
            color = NULL, title = "Wage vs. workplace size, by industry") +
       theme_bls()
   }, res = 96)
+  output$lm_trend_insight <- renderUI({
+    r <- lm_df |> group_by(industry_clean) |> summarise(r = cor(log_wpe, log_wkly_wage), .groups = "drop")
+    p(tags$b("Insight: "), "Correlation between log workplace size and log weekly wage: ",
+      paste0(r$industry_clean, " r = ", sprintf("%+.2f", r$r), collapse = "; "),
+      ". The lines are separate simple fits; the model uses one common slope plus an industry effect.")
+  })
+  
+  output$lm_resid_insight <- renderUI({
+    top <- wage_aug$.fitted >= quantile(wage_aug$.fitted, 0.9)
+    p(tags$b("Diagnostics & Limitations: "),
+      sprintf("Residual spread (SD) is %.2f for the highest 10%% of fitted values vs. %.2f for the rest, and the mean residual in that top group is %+.2f. A ratio far from 1 or a mean far from 0 signals unequal variance or curvature. The model omits cost of living and occupation mix, so it describes associations, not causes.",
+              sd(wage_aug$.resid[top]), sd(wage_aug$.resid[!top]), mean(wage_aug$.resid[top])))
+  })
   
   output$lm_resid_plot <- renderPlot({
     ggplot(wage_aug, aes(.fitted, .resid)) +
