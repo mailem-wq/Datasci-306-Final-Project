@@ -1520,29 +1520,57 @@ filtered_data <- reactive({qcew_clean |>
       ". The lines are separate simple fits; the model uses one common slope plus an industry effect.")
   })
   
-  output$lm_resid_insight <- renderUI({top <- wage_aug$.fitted >= quantile(wage_aug$.fitted, 0.9) # I improved this block to discuss outliers as well.
+  output$lm_resid_insight <- renderUI({
     
-    # Identify potential outliers
-    standardized_residuals <- rstandard(wage_lm)
-    large_residuals <- sum(abs(standardized_residuals) > 3, na.rm = TRUE)
+    # Identify the highest 10% of fitted values
+    top <- wage_aug$.fitted >= quantile(wage_aug$.fitted, 0.9)
     
-    outlier_percentage <- 100 * mean(abs(standardized_residuals) > 3,na.rm = TRUE)
+    # Calculate residual quartiles and interquartile range
+    Q1 <- quantile(wage_aug$.resid, 0.25, na.rm = TRUE)
+    Q3 <- quantile(wage_aug$.resid, 0.75, na.rm = TRUE)
     
-    p(tags$b("Diagnostics & Limitations: "),sprintf(paste0(
-          "Residual spread (SD) is %.2f for the highest 10%% ",
-          "of fitted values vs. %.2f for the rest, and the ",
-          "mean residual in that top group is %+.2f. ",
-          "Differences in residual spread may indicate ",
-          "unequal variance, while systematic deviations ",
-          "from zero may indicate curvature. ",
-          "%d county-industry observations (%.2f%%) have ",
-          "absolute standardized residuals greater than 3, ",
-          "indicating potential outliers. These observations ",
-          "are retained because unusual wages may reflect ",
-          "genuine economic differences. ",
-          "The model omits cost of living and occupation mix, ",
-          "so it describes associations, not causes."
-        ),sd(wage_aug$.resid[top]), sd(wage_aug$.resid[!top]),mean(wage_aug$.resid[top]),large_residuals,outlier_percentage))})
+    iqr <- Q3 - Q1
+    
+    # Calculate outlier boundaries
+    lower_bound <- Q1 - 1.5 * iqr
+    upper_bound <- Q3 + 1.5 * iqr
+    
+    # Count potential outliers
+    large_residuals <- sum(
+      wage_aug$.resid < lower_bound |
+        wage_aug$.resid > upper_bound,
+      na.rm = TRUE
+    )
+    
+    p(
+      tags$b("Diagnostics & Limitations: "),
+      sprintf(
+        paste0(
+          "There is some slight nonlinearity toward the upper end ",
+          "of the residual plot. However, observations are sparse ",
+          "in this region, making it difficult to establish a ",
+          "pattern. ",
+          "The residual spread (standard deviation) is %.2f ",
+          "for the highest 10%% of fitted values and %.2f ",
+          "for the remaining observations. ",
+          "%d observations are identified as potential outliers ",
+          "because their residuals fall more than 1.5 times ",
+          "the interquartile range below the first quartile ",
+          "or above the third quartile. ",
+          "These outliers are retained in the data because they ",
+          "may reflect genuine, unusual wages. ",
+          "The model identifies patterns in the data without ",
+          "accounting for differences in cost of living or ",
+          "occupation As a result, the model ",
+          "describes associations rather than ",
+          "causal effects."
+        ),
+        sd(wage_aug$.resid[top]),
+        sd(wage_aug$.resid[!top]),
+        large_residuals
+      )
+    )
+  })
   
   output$lm_resid_plot <- renderPlot({
     ggplot(wage_aug, aes(.fitted, .resid)) +
