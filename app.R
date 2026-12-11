@@ -245,6 +245,16 @@ qcew_clean <- qcew_all |>
   mutate(high_wage = if_else(annual_avg_wkly_wage > median(annual_avg_wkly_wage), "Above industry median", "At/below industry median")) |>
   ungroup()
 
+upper_tail <- qcew_clean |>
+  group_by(industry_clean) |>
+  summarise(
+    p99_wage   = quantile(annual_avg_wkly_wage, 0.99),
+    max_wage   = max(annual_avg_wkly_wage),
+    n_outliers = sum(annual_avg_wkly_wage > quantile(annual_avg_wkly_wage, 0.75) +
+                       1.5 * IQR(annual_avg_wkly_wage)),
+    .groups = "drop"
+  )
+
 counties_by_industry <- qcew_all |> count(industry_clean, name = "Counties") |> arrange(desc(Counties))
 
 # Check the identity behind the weighted average: total wages ~ 52 x jobs x weekly wage
@@ -358,7 +368,8 @@ audit_tbl <- tribble(
   paste0(round(100 * payroll_identity_share, 1), "%"),
   "QCEW", "Small-area employment cutoff",
   "An adjustable minimum employment threshold of 50 jobs by default allows users to exclude small county-industry observations that may produce extreme wage values.",
-  "QCEW", "Year / qtr columns", "2024 / \"A\" only: no time trend, qtr kept as text"
+  "QCEW", "Year / qtr columns", "QCEW", "Upper-tail wage outliers (> Q3 + 1.5 x IQR), retained",
+  paste(paste0(upper_tail$industry_clean, ": ", upper_tail$n_outliers), collapse = "; "), "2024 / \"A\" only: no time trend, qtr kept as text"
 )
 
 features_tbl <- tribble(
