@@ -14,7 +14,7 @@ knitr::opts_chunk$set(echo = TRUE)
 ```{r Installing Packages}
 install.packages(c(
   "httr2", "jsonlite", "tidyverse", "readxl", "scales",
-  "broom", "shiny", "shinydashboard", "ggridges"
+  "broom", "shiny", "shinydashboard", "ggridges", "rsconnect"
 ))
 ```
 

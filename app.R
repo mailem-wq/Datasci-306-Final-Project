@@ -1273,7 +1273,7 @@ ui <- dashboardPage(
         # Task 5A: Statistical Hypothesis Test
         fluidRow(
           box(
-            title = "Task 5A: Statistical Hypothesis Test (Two-way t-test and One-way ANOVA)",
+            title = "Task 5A: Statistical Hypothesis Test (Correlation Tests)",
             status = "warning", solidHeader = TRUE, width = 12,
             
             h5("Correlation tests for research questions 1, 2 and 5 (cor.test)"),
