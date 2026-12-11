@@ -1524,10 +1524,17 @@ filtered_data <- reactive({qcew_clean |>
       theme_bls()
   }, res = 96)
   output$lm_trend_insight <- renderUI({
-    r <- lm_df |> group_by(industry_clean) |> summarise(r = cor(log_wpe, log_wkly_wage), .groups = "drop")
-    p(tags$b("Insight: "), "Correlation between log workplace size and log weekly wage: ",
+    r <- lm_df |>
+      group_by(industry_clean) |>
+      summarise(r = cor(log_wpe, log_wkly_wage), .groups = "drop")
+    
+    p(tags$b("Insight: "),
+      "Correlation between log workplace size and log weekly wage: ",
       paste0(r$industry_clean, " r = ", sprintf("%+.2f", r$r), collapse = "; "),
-      ". The lines are separate simple fits; the model uses one common slope plus an industry effect.")
+      ". Each line represents a separate linear regression by industry.
+    All three industries exhibit a positive correlation, with Retail Trade
+    having the strongest linear association and Information Tech Media
+    having the weakest.")
   })
   
   output$lm_resid_insight <- renderUI({
