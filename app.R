@@ -408,6 +408,10 @@ lm_df <- qcew_clean |>
   mutate(log_estabs = log(annual_avg_estabs),
          log_wpe    = log(workers_per_estab))
 
+industry_medians <- qcew_clean |>
+  group_by(industry_clean) |>
+  summarise(median_wage = median(annual_avg_wkly_wage), .groups = "drop")
+
 # Slider ranges taken from the data (1st-99th percentile) so users can't extrapolate wildly
 estab_rng <- quantile(lm_df$annual_avg_estabs, c(.01, .99)) |> round()
 wpe_rng   <- quantile(lm_df$workers_per_estab, c(.01, .99)) |> round(1)
