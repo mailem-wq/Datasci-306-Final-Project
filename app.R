@@ -331,7 +331,6 @@ task3_verification <- task3_tbl |>
       official_wage
   )
 
-
 # ---- D. AUDIT & FEATURE TABLES (shown on Tab 1) ------------------------------
 audit_tbl <- tribble(
   ~Dataset, ~`Audit Check`, ~Result,
@@ -357,6 +356,8 @@ audit_tbl <- tribble(
   paste(paste0(counties_by_industry$industry_clean, ": ", fmt_n(counties_by_industry$Counties)), collapse = "; "),
   "QCEW", "Rows where total wages = 52 x jobs x weekly wage (within 2%)",
   paste0(round(100 * payroll_identity_share, 1), "%"),
+  "QCEW", "Small-area employment cutoff",
+  "An adjustable minimum employment threshold of 50 jobs by default allows users to exclude small county-industry observations that may produce extreme wage values.",
   "QCEW", "Year / qtr columns", "2024 / \"A\" only: no time trend, qtr kept as text"
 )
 
@@ -520,57 +521,138 @@ series_labels <- c(
 )
 
 indexed_df <- function(date_range, series) {
+  
   keep <- c("Avg_Hourly_Earnings_Private", series)
-  ts_wide |>
+  
+  d <- ts_wide |>
     filter(date >= date_range[1], date <= date_range[2]) |>
     select(date, all_of(keep)) |>
+    arrange(date)
+  
+  # Identify months with data for all selected series
+  common_dates <- d |>
+    filter(if_all(all_of(keep), ~ !is.na(.x)))
+  
+  # Ensure all series have the same starting and ending months
+  if (nrow(common_dates) == 0) {
+    d <- slice_head(d, n = 0)
+  } else {
+    d <- d |>
+      filter(date >= min(common_dates$date),
+             date <= max(common_dates$date))
+  }
+  
+  d |>
     pivot_longer(-date, names_to = "metric", values_to = "value") |>
     group_by(metric) |>
-    mutate(index = 100 * value / first(na.omit(value))) |>   # 100 = first month of the window
+    mutate(index = 100 * value / first(value)) |>
     ungroup() |>
-    mutate(metric = factor(unname(series_labels[metric]), levels = unname(series_labels)))
+    mutate(metric = factor(unname(series_labels[metric]),
+                           levels = unname(series_labels)))
 }
 
 chart_indexed <- function(date_range, series) {
   d <- indexed_df(date_range, series)
-  validate(need(nrow(d) > 12, "Pick a date window of at least a year."))
-  cols <- c("Hourly earnings" = "#111827", "All-items prices" = "#6b7280", "Shelter prices" = "#d95f02",
-            "Food prices" = "#1b9e77", "Energy prices" = "#7570b3")
-  p <- ggplot(d, aes(date, index, color = metric, linewidth = metric == "Hourly earnings")) +
-    geom_hline(yintercept = 100, color = "grey70", linetype = "dotted") +
+  
+  validate(need(n_distinct(d$date) >= 12,
+                "Pick a comparable date window of at least 12 months."))
+  
+  cols <- c("Hourly earnings" = "#111827",
+            "All-items prices" = "#6b7280",
+            "Shelter prices" = "#d95f02",
+            "Food prices" = "#1b9e77",
+            "Energy prices" = "#7570b3")
+  
+  p <- ggplot(d, aes(date, index, color = metric,
+                     linewidth = metric == "Hourly earnings")) +
+    geom_hline(yintercept = 100, color = "grey70",
+               linetype = "dotted") +
     geom_line(na.rm = TRUE) +
-    scale_linewidth_manual(values = c(`TRUE` = 1.3, `FALSE` = 0.8), guide = "none") +
+    scale_linewidth_manual(
+      values = c(`TRUE` = 1.3, `FALSE` = 0.8),
+      guide = "none") +
     scale_color_manual(values = cols, name = NULL) +
     guides(color = guide_legend(nrow = 2)) +
-    labs(title = wr_t("Did paychecks keep pace with prices?"),
-         subtitle = wr_s("Each line = 100 at the start of the selected window; higher = bigger cumulative increase"),
-         x = NULL, y = "Index (window start = 100)",
-         caption = wr_c("Source: U.S. Bureau of Labor Statistics. Dashed line: Oct 2025 CPI is missing (2025 funding lapse).")) +
+    labs(
+      title = wr_t("Did paychecks keep pace with prices?"),
+      subtitle = wr_s("All series start at 100 in the first common month; higher values indicate greater cumulative growth."),
+      x = NULL,
+      y = "Index (base = 100)",
+      caption = wr_c("Source: U.S. Bureau of Labor Statistics. Missing observations are not imputed.")
+    ) +
     theme_bls()
-  if (gap_month >= date_range[1] && gap_month <= date_range[2]) {
-    p <- p + geom_vline(xintercept = gap_month, linetype = "dashed", color = "grey50") +
-      annotate("text", x = gap_month, y = -Inf, label = "Oct 2025 missing", angle = 90,
-               vjust = -0.5, hjust = -0.05, size = 3, color = "grey35")
+  
+  if (any(d$date == gap_month & is.na(d$value))) {
+    p <- p +
+      geom_vline(xintercept = gap_month,
+                 linetype = "dashed", color = "grey50") +
+      labs(caption = wr_c(
+        "Source: U.S. Bureau of Labor Statistics.
+      Dashed line: October 2025 data gaps due to the federal funding lapse."
+      ))
   }
+  
   p
 }
 
 insight_indexed <- function(date_range, series) {
   d <- indexed_df(date_range, series)
-  ends <- d |> group_by(metric) |> summarise(end = last(na.omit(index)), .groups = "drop")
-  w <- ends$end[ends$metric == "Hourly earnings"]
-  o <- ends |> filter(metric != "Hourly earnings") |> mutate(diff = w - end) |> arrange(diff)  # diff < 0: prices rose more than wages
-  if (nrow(o) == 0) return("Select at least one price series to compare with wages.")
-  items <- function(x) if (nrow(x) == 0) "none" else paste0(x$metric, " (", sprintf("%+.0f%%", x$end - 100), ")", collapse = ", ")
-  top <- o[1, ]    # price category that rose the most relative to wages
-  closing <- if (top$diff < 0) {
-    sprintf("%s outpaced paychecks the most, rising %.0f percentage points more than wages.", top$metric, -top$diff)
-  } else {
-    sprintf("No selected price category outpaced paychecks; %s came closest, still %.0f percentage points below wages.", top$metric, top$diff)
+  
+  if (n_distinct(d$date) < 12) {
+    return("Pick a comparable date window of at least 12 months.")
   }
-  sprintf("Between %s and %s, hourly earnings rose %.0f%% in nominal terms. Wages ran ahead of: %s. Wages fell behind: %s. %s",
-          mon_yr(date_range[1]), mon_yr(date_range[2]), w - 100,
-          items(filter(o, diff > 0)), items(filter(o, diff <= 0)), closing)
+  
+  ends <- d |>
+    group_by(metric) |>
+    summarise(end = last(index), .groups = "drop")
+  
+  w <- ends$end[ends$metric == "Hourly earnings"]
+  
+  o <- ends |>
+    filter(metric != "Hourly earnings") |>
+    mutate(diff = round(w - end, 1)) |>
+    arrange(diff)
+  
+  if (nrow(o) == 0) {
+    return("Select at least one price series to compare with wages.")
+  }
+  
+  items <- function(x) {
+    if (nrow(x) == 0) {
+      "none"
+    } else {
+      paste0(x$metric, " (",
+             sprintf("%+.1f%%", x$end - 100),
+             ")", collapse = ", ")
+    }
+  }
+  
+  top <- o[1, ]
+  
+  closing <- if (top$diff < 0) {
+    sprintf(
+      "%s outpaced paychecks the most, increasing %.1f percentage points more than wages.",
+      top$metric, -top$diff
+    )
+  } else {
+    "No selected price category outpaced paychecks by a measurable margin at the displayed precision."
+  }
+  
+  sprintf(
+    paste0(
+      "Between %s and %s, nominal hourly earnings changed by %+.1f%%. ",
+      "Wages ran ahead of: %s. ",
+      "Wages fell behind: %s. ",
+      "Wages approximately kept pace with: %s. %s"
+    ),
+    mon_yr(min(d$date)),
+    mon_yr(max(d$date)),
+    w - 100,
+    items(filter(o, diff > 0)),
+    items(filter(o, diff < 0)),
+    items(filter(o, diff == 0)),
+    closing
+  )
 }
 
 # ---- Chart 3: Calendar heatmap (year x month) --------------------------------
