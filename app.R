@@ -1035,11 +1035,175 @@ ui <- dashboardPage(
           display: block;
         }
       ")),
+      tags$style(HTML("
+  /* ---- Base text: larger, more open ---- */
+  body { font-size: 15px; line-height: 1.55; }
+  .content-wrapper p, .content-wrapper li { font-size: 15px; line-height: 1.6; }
+  .content-wrapper p { max-width: 80ch; }          /* shorter lines are easier to read */
+  .box-title { font-size: 16px; font-weight: 600; }
+
+  /* ---- KPI cards: stop truncating the numbers, make labels legible ---- */
+  .kpi-row .small-box h3 {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    font-size: clamp(22px, 2.4vw, 32px); font-weight: 700; line-height: 1.15;
+  }
+  .kpi-row .small-box p { font-size: 14px; font-weight: 500; line-height: 1.35; }
+  .small-box .icon { display: none; }              /* decorative icons add clutter behind the text */
+
+  /* ---- Insight callouts ---- */
+  .box-body .shiny-html-output > p {
+    font-size: 14.5px; line-height: 1.65; color: #1f2937 !important; background: #f1f7fb;
+  }
+
+  /* ---- Tables ---- */
+  .table { font-size: 14px; }
+  .table > thead > tr > th { font-size: 13px; }
+  .table > tbody > tr > td, .table > thead > tr > th { padding: 8px 10px; }
+  .table-striped > tbody > tr:nth-of-type(odd) { background-color: #f8fafc; }
+
+  /* ---- Sidebar ---- */
+  .skin-blue .sidebar-menu > li > a { font-size: 14.5px; color: #1f2937; }
+  .sidebar-filter-card label, .sidebar-filter-card .control-label { font-size: 13.5px; color: #1f2937 !important; }
+  .sidebar-filter-card .radio label, .sidebar-filter-card .checkbox label { font-size: 13.5px; }
+  .sidebar-footer-note { font-size: 12.5px; color: #475569; }
+  .sidebar-section-label { color: #475569; }
+
+  /* ---- Box headers: make sure titles are always readable ---- */
+  .box.box-solid > .box-header .box-title { color: #fff; }
+  .box.box-solid.box-warning > .box-header .box-title { color: #1f2937; }
+
+  /* ---- Plots: don't force a minimum width that shrinks text on small screens ---- */
+  .shiny-plot-output img { min-width: 0; }
+")),
       tags$script(HTML("
         $(document).on('click', '.sidebar-toggle', function() {
           setTimeout(function() { $(window).trigger('resize'); }, 350);
         });
-      "))
+      ")),
+      # --- Palette -> CSS variables (single source of truth with the charts) ----------
+      tags$style(HTML(sprintf("
+  :root {
+    --blue:      %s;   /* pal$pos: primary / positive */
+    --vermil:    %s;   /* pal$neg: negative */
+    --text:      %s;
+    --grid:      %s;
+    --neutral:   %s;
+    /* Darker fills so white text passes 4.5:1 */
+    --vermil-bg: #b34700;
+    --green-bg:  #007a5a;
+    --amber-bg:  #e69f00;  /* paired with dark text */
+    --slate-bg:  #4b5563;
+    --navy:      #00395a;
+    --navy-dark: #002b45;
+    --tint:      #eaf3f9;
+    --page:      #f5f7fa;
+  }
+", pal$pos, pal$neg, pal$text, pal$grid, pal$neutral))),
+      
+      tags$style(HTML("
+  body, .content-wrapper, .right-side {
+    font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    background-color: var(--page) !important;
+    color: var(--text);
+  }
+  h3, h4, h5 { color: #111827; letter-spacing: -0.01em; }
+
+  /* ---- Header ---- */
+  .skin-blue .main-header .logo,
+  .skin-blue .main-header .navbar { background-color: var(--navy); }
+  .skin-blue .main-header .logo:hover,
+  .skin-blue .main-header .navbar .sidebar-toggle:hover { background-color: var(--navy-dark); }
+
+  /* ---- Sidebar ---- */
+  .sidebar-section-label { color: #64748b; }            /* was 2.6:1, now 4.8:1 */
+  .skin-blue .sidebar-menu > li:hover > a {
+    background-color: var(--page) !important; color: #111827 !important;
+  }
+  .skin-blue .sidebar-menu > li.active > a {
+    background-color: var(--tint) !important;
+    color: #005a8c !important;
+    box-shadow: inset 3px 0 0 var(--blue);
+  }
+  .skin-blue .sidebar-menu > li.active > a .fa,
+  .skin-blue .sidebar-menu > li.active > a .fas,
+  .skin-blue .sidebar-menu > li.active > a .far { color: var(--blue); }
+  .sidebar-filter-card { background-color: var(--page); border-color: var(--grid); }
+  .sidebar-card-title  { color: var(--text); border-bottom-color: var(--grid); }
+
+  /* ---- Slider, checkbox, radio ---- */
+  .irs--shiny .irs-bar { background: var(--blue); border-color: var(--blue); }
+  .irs--shiny .irs-from, .irs--shiny .irs-to, .irs--shiny .irs-single { background: var(--blue); }
+  .irs--shiny .irs-handle { border-color: var(--blue); }
+  input[type='checkbox'], input[type='radio'] { accent-color: var(--blue); }
+
+  /* ---- Boxes: softer cards ---- */
+  .box {
+    border-radius: 10px; border: 1px solid var(--grid);
+    box-shadow: 0 1px 3px rgba(17, 24, 39, 0.06);
+    overflow: hidden;
+  }
+  .box.box-solid > .box-header { border-radius: 0; padding: 10px 14px; }
+  .box-title { font-size: 15px; font-weight: 600; }
+  .box-body  { padding: 14px 16px; }
+
+  /* Recolor shinydashboard statuses (solidHeader = TRUE) */
+  .box.box-solid.box-primary { border-color: var(--blue); }
+  .box.box-solid.box-primary > .box-header { background: var(--blue); color: #fff; }
+
+  .box.box-solid.box-info { border-color: var(--slate-bg); }
+  .box.box-solid.box-info > .box-header { background: var(--slate-bg); color: #fff; }
+
+  .box.box-solid.box-success { border-color: var(--green-bg); }
+  .box.box-solid.box-success > .box-header { background: var(--green-bg); color: #fff; }
+
+  .box.box-solid.box-warning { border-color: var(--amber-bg); }
+  .box.box-solid.box-warning > .box-header { background: var(--amber-bg); color: #1f2937; }
+  .box.box-solid.box-warning > .box-header .box-title { color: #1f2937; }
+
+  /* Unfilled boxes (e.g., the plain status = 'primary' cards) */
+  .box.box-primary { border-top: 3px solid var(--blue); }
+  .box.box-info    { border-top: 3px solid var(--slate-bg); }
+  .box.box-success { border-top: 3px solid var(--green-bg); }
+  .box.box-warning { border-top: 3px solid var(--amber-bg); }
+
+  /* ---- KPI value boxes ---- */
+  .small-box { border-radius: 10px; box-shadow: 0 1px 3px rgba(17, 24, 39, 0.10); }
+  .small-box .icon { opacity: 0.18; }
+  .small-box.bg-blue, .small-box.bg-light-blue, .small-box.bg-aqua,
+  .small-box.bg-teal, .small-box.bg-navy   { background-color: var(--blue)      !important; color: #fff !important; }
+  .small-box.bg-green                      { background-color: var(--green-bg)  !important; color: #fff !important; }
+  .small-box.bg-red, .small-box.bg-orange,
+  .small-box.bg-maroon                     { background-color: var(--vermil-bg) !important; color: #fff !important; }
+  .small-box.bg-yellow                     { background-color: var(--amber-bg)  !important; color: #1f2937 !important; }
+  .small-box.bg-purple, .small-box.bg-black { background-color: var(--slate-bg) !important; color: #fff !important; }
+  .small-box h3, .small-box p { color: inherit !important; }
+
+  /* ---- Tables ---- */
+  .table { font-size: 13px; margin-bottom: 8px; }
+  .table > thead > tr > th {
+    background: var(--tint); color: #111827; font-weight: 600;
+    border-bottom: 2px solid var(--blue);
+  }
+  .table-striped > tbody > tr:nth-of-type(odd) { background-color: #fafbfc; }
+  .table > tbody > tr > td { border-top-color: var(--grid); }
+
+  /* ---- Insight text under each chart: callout style ---- */
+  .box-body .shiny-html-output > p {
+    background: var(--tint);
+    border-left: 4px solid var(--blue);
+    border-radius: 0 8px 8px 0;
+    padding: 10px 14px;
+    margin: 12px 0 0 0 !important;
+    color: var(--text) !important;
+    font-size: 13.5px; line-height: 1.5;
+  }
+
+  /* ---- Keyboard focus visible everywhere ---- */
+  a:focus-visible, button:focus-visible, input:focus-visible,
+  select:focus-visible, .selectize-input.focus {
+    outline: 3px solid var(--blue) !important; outline-offset: 2px;
+  }
+"))
     ),
 
     tabItems(
@@ -1157,7 +1321,7 @@ ui <- dashboardPage(
         # Task 5A: Statistical Hypothesis Test
         fluidRow(
           box(
-            title = "Task 5A: Statistical Hypothesis Test (t.test, aov, chisq.test, or cor.test)",
+            title = "Task 5A: Statistical Hypothesis Test (Two-way t-test and One-way ANOVA)",
             status = "warning", solidHeader = TRUE, width = 12,
             p("The Welch two sample t-test check whether the average inflation adjusted hourly wage differs ",
               "between 2015-2019 and 2021-2025. The one-way ANOVA tests whether the mean log weekly wages differs ",
