@@ -741,7 +741,7 @@ insight_heatmap <- function(col, date_range) {
   )
 }
 
-# ---- Chart 4: Small multiples (faceted lines) --------------------------------
+# ---- Chart 4: Dumbbell (faceted lines) --------------------------------
 facet_df <- function(view, date_range) {
   d <- ts_wide |> mutate(openings_rate = 100 * JOLTS_Job_Openings_k / Total_Nonfarm_Payrolls_k)
   spec <- if (view == "turnover") {
@@ -793,7 +793,7 @@ chart_facets <- function(view, date_range) {
    scale_y_discrete(limits = rev) +
     scale_x_continuous(expand = expansion(mult = c(0, 0.08))) +
     expand_limits(x = 0) +
-    labs(title = wr_t(if (view == "turnover") "Job turnover: before, at peak and now" else "Unemployment, inflation and wages: before, at peak and now"),
+    labs(title = wr_t(if (view == "turnover") "Job turnover: before COVID, 2015-2025 peak and now" else "Unemployment, inflation and wages: before, at peak and now"),
          subtitle = wr_s(paste0("All series share one axis (", unit, ") starting at 0. Gray bar = range between the three markers.")),
          x = if (view == "turnover") "Per 100 jobs" else "Percent", y = NULL,
          color = NULL, shape = NULL,
@@ -804,16 +804,50 @@ chart_facets <- function(view, date_range) {
 
 insight_facets <- function(view, date_range) {
   d <- facet_df(view, date_range) |> filter(!is.na(value))
-  s <- d |> group_by(panel) |>
-    summarise(pre = if (any(date < covid_start)) mean(value[date < covid_start]) else NA_real_,
-              peak = max(value), latest = value[which.max(date)], .groups = "drop") |>
+  
+  s <- d |>
+    group_by(panel) |>
+    summarise(pre         = if (any(date < covid_start)) mean(value[date < covid_start]) else NA_real_,
+              peak        = max(value),
+              peak_date   = date[which.max(value)],
+              latest      = value[which.max(date)],
+              latest_date = max(date),
+              .groups = "drop") |>
     mutate(change = latest - pre)
+  
+  describe <- function(panel, pre, peak, peak_date, latest, latest_date, change) {
+    panel <- as.character(panel)
+    txt <- if (peak_date == latest_date) {
+      sprintf("%s is at its highest point in the window, %.1f in %s",
+              panel, peak, mon_yr(peak_date))
+    } else {
+      sprintf("%s peaked at %.1f in %s and stood at %.1f in %s",
+              panel, peak, mon_yr(peak_date), latest, mon_yr(latest_date))
+    }
+    if (!is.na(pre)) {
+      rel <- if (abs(change) < 0.05) "about level with"
+      else sprintf("%.1f %s", abs(change), if (change > 0) "above" else "below")
+      txt <- paste0(txt, sprintf(", which is %s its pre-pandemic average of %.1f", rel, pre))
+    }
+    paste0(txt, ".")
+  }
+  
+  lines <- mapply(describe, s$panel, s$pre, s$peak, s$peak_date,
+                  s$latest, s$latest_date, s$change,
+                  USE.NAMES = FALSE)
+  
+  unit <- if (view == "turnover") "per 100 jobs" else "percent"
+  intro <- sprintf("All series share one axis (%s) starting at 0. ", unit)
+  
   big <- s |> filter(!is.na(change)) |> slice_max(abs(change), n = 1, with_ties = FALSE)
-  base <- sprintf("All series share one axis starting at 0. Peaks: %s.",
-                  paste0(s$panel, " ", sprintf("%.1f", s$peak), collapse = "; "))
-  if (nrow(big) == 0) return(paste(base, "Widen the date window to start before March 2020 to see the pre-pandemic baseline."))
-  sprintf("%s The largest shift from the pre-pandemic average to now is %s (%+.1f, from %.1f to %.1f).",
-          base, big$panel, big$change, big$pre, big$latest)
+  closing <- if (nrow(big) == 0) {
+    " Widen the date window to start before March 2020 to see the pre-pandemic baseline."
+  } else {
+    sprintf(" The biggest gap between today and the pre-pandemic baseline is in %s (%s%.1f).",
+            big$panel, if (big$change > 0) "+" else "\u2212", abs(big$change))
+  }
+  
+  paste0(intro, paste(lines, collapse = " "), closing)
 }
 
 # ---- Chart 5: Grouped bar (annual job turnover) -------------------------------
@@ -909,7 +943,7 @@ ui <- dashboardPage(
                            choices = c("Shelter" = "CPI_Shelter", "Food" = "CPI_Food", "Energy" = "CPI_Energy", "All items" = "CPI_All_Items"),
                            selected = c("CPI_Shelter", "CPI_Food", "CPI_Energy")),
         selectInput("heat_metric", "Heatmap metric (Chart 3)", choices = heat_choices),
-        radioButtons("facet_view", "Small multiples view (Chart 4)",
+        radioButtons("facet_view", "Dumbbell chart (Chart 4)",
                      choices = c("Job turnover" = "turnover", "Unemployment & inflation" = "macro"))
       )
     ),
@@ -1405,7 +1439,7 @@ ui <- dashboardPage(
         
         # Charts 4 & 5
         fluidRow(
-          box(title = "Chart 4: Small Multiples - Turnover or Unemployment & Inflation",
+          box(title = "Chart 4: Dumbbell - Job Turnover",
               status = "primary", solidHeader = TRUE, width = 6,
               plotOutput("chart_4", height = 330), uiOutput("chart_4_insight")),
           box(title = "Chart 5: Grouped Bar - Hiring, Quits & Layoffs by Year",
