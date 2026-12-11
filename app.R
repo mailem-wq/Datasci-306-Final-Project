@@ -413,6 +413,38 @@ industry_medians <- qcew_clean |>
   group_by(industry_clean) |>
   summarise(median_wage = median(annual_avg_wkly_wage), .groups = "drop")
 
+t_pairs <- tribble(
+  ~Question,                 ~var,                  ~Label,
+  "Q4: wages vs. shelter",   "wage_minus_shelter",  "Wage growth minus shelter inflation (pp)",
+  "Q4: wages vs. food",      "wage_minus_food",     "Wage growth minus food inflation (pp)",
+  "Q4: wages vs. energy",    "wage_minus_energy",   "Wage growth minus energy inflation (pp)"
+)
+
+hyp_tbl <- t_pairs |>
+  mutate(res = map(var, \(v) {
+    d  <- ts_wide |> select(covid_label, value = all_of(v)) |> drop_na()
+    tt <- t.test(value ~ covid_label, data = d)   # Welch two-sample t-test
+    tibble(mean_before = unname(tt$estimate[1]),
+           mean_after  = unname(tt$estimate[2]),
+           t = unname(tt$statistic), p = tt$p.value, n = nrow(d))
+  })) |>
+  unnest(res) |>
+  mutate(
+    Comparison = Label,
+    `Mean before / after Mar 2020` = sprintf("%+.2f / %+.2f pp", mean_before, mean_after),
+    Result = sprintf("t = %.2f, n = %d, %s | %s", t, n,
+                     vapply(p, fmt_p, character(1)), vapply(p, decide, character(1))),
+    Interpretation = sprintf(
+      "Wages %s relative to this price category before March 2020 (%+.2f pp) than after (%+.2f pp). %s",
+      if_else(mean_before > mean_after, "kept pace better", "kept pace worse"),
+      mean_before, mean_after,
+      if_else(p < 0.05,
+              "The difference is statistically significant, so COVID-era timing is associated with a real shift.",
+              "The difference is not statistically significant, so there is no clear evidence COVID changed this gap.")
+    )
+  ) |>
+  select(Question, Comparison, `Mean before / after Mar 2020`, Result, Interpretation)
+
 # Slider ranges taken from the data (1st-99th percentile) so users can't extrapolate wildly
 estab_rng <- quantile(lm_df$annual_avg_estabs, c(.01, .99)) |> round()
 wpe_rng   <- quantile(lm_df$workers_per_estab, c(.01, .99)) |> round(1)
@@ -1357,7 +1389,10 @@ ui <- dashboardPage(
           box(
             title = "Statistical Hypothesis Test (Correlation Tests)",
             status = "warning", solidHeader = TRUE, width = 12,
-            
+            h5("T-tests for research question 4 (before vs. after March 2020)"),
+            p("H0: mean (wage growth minus price inflation) is the same before and after March 2020. H1: the means differ. Welch t-test, alpha = 0.05."),
+            tableOutput("hypothesis_test_table"),
+            hr(),
             h5("Correlation tests for research questions 1, 2 and 5 (cor.test)"),
             p("Null Hypothesis (H0): the two monthly series have no linear correlation (r = 0). Alternative Hypothesis (H1): r is not 0. Decision at alpha = 0.05."),
             tableOutput("cor_table"),
