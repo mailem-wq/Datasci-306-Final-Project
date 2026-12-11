@@ -415,9 +415,9 @@ industry_medians <- qcew_clean |>
 
 t_pairs <- tribble(
   ~Question,                 ~var,                  ~Label,
-  "Q4: wages vs. shelter",   "wage_minus_shelter",  "Wage growth minus shelter inflation (pp)",
-  "Q4: wages vs. food",      "wage_minus_food",     "Wage growth minus food inflation (pp)",
-  "Q4: wages vs. energy",    "wage_minus_energy",   "Wage growth minus energy inflation (pp)"
+  "Q4: wages vs. shelter",   "wage_minus_shelter",  "Wage growth minus shelter inflation (percentage points)",
+  "Q4: wages vs. food",      "wage_minus_food",     "Wage growth minus food inflation (percentage points)",
+  "Q4: wages vs. energy",    "wage_minus_energy",   "Wage growth minus energy inflation (percentage points)"
 )
 
 hyp_tbl <- t_pairs |>
@@ -431,16 +431,16 @@ hyp_tbl <- t_pairs |>
   unnest(res) |>
   mutate(
     Comparison = Label,
-    `Mean before / after Mar 2020` = sprintf("%+.2f / %+.2f pp", mean_before, mean_after),
+    `Mean before / after Mar 2020` = sprintf("%+.2f / %+.2f percentage points", mean_before, mean_after),
     Result = sprintf("t = %.2f, n = %d, %s | %s", t, n,
                      vapply(p, fmt_p, character(1)), vapply(p, decide, character(1))),
     Interpretation = sprintf(
-      "Wages %s relative to this price category before March 2020 (%+.2f pp) than after (%+.2f pp). %s",
-      if_else(mean_before > mean_after, "kept pace better", "kept pace worse"),
+      "Wages %s relative to this price category before March 2020 (%+.2f percentage points) than after (%+.2f percentage points). %s",
+      if_else(mean_before > mean_after, "grew better", "grew worse"),
       mean_before, mean_after,
       if_else(p < 0.05,
-              "The difference is statistically significant, so COVID-era timing is associated with a real shift.",
-              "The difference is not statistically significant, so there is no clear evidence COVID changed this gap.")
+              "The difference is statistically significant, so COVID likely had some effect.",
+              "The difference is not statistically significant, so there is no clear evidence COVID had an effect.")
     )
   ) |>
   select(Question, Comparison, `Mean before / after Mar 2020`, Result, Interpretation)
