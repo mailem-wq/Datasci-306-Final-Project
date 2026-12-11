@@ -715,28 +715,62 @@ facet_df <- function(view, date_range) {
 }
 
 chart_facets <- function(view, date_range) {
-  d <- facet_df(view, date_range)
+  d <- facet_df(view, date_range) |> filter(!is.na(value))
   validate(need(nrow(d) > 12, "Pick a date window of at least a year."))
-  p <- ggplot(d, aes(date, value)) +
-    geom_line(color = "#1d4ed8", linewidth = 0.9, na.rm = TRUE) +
-    facet_wrap(~ panel, scales = "free_y", ncol = 2) +
-    labs(title = wr_t(if (view == "turnover") "Job turnover over time" else "Unemployment, inflation and wages over time"),
-         subtitle = wr_s(if (view == "turnover") "Monthly JOLTS counts per 100 nonfarm jobs (each panel has its own scale). Dashed line = March 2020." else "Percent (each panel has its own scale). Dashed line = March 2020."),
-         x = NULL, y = if (view == "turnover") "Per 100 jobs" else "Percent",
+  
+  summ <- d |>
+    group_by(panel) |>
+    summarise(pre    = if (any(date < covid_start)) mean(value[date < covid_start]) else NA_real_,
+              peak   = max(value),
+              latest = value[which.max(date)],
+              .groups = "drop")
+  
+  long <- summ |>
+    pivot_longer(c(pre, peak, latest), names_to = "stat", values_to = "value") |>
+    mutate(stat = factor(stat, levels = c("pre", "peak", "latest"),
+                         labels = c("Avg. before Mar 2020", "Peak in window", "Latest")))
+  
+  rng <- long |> group_by(panel) |>
+    summarise(lo = min(value, na.rm = TRUE), hi = max(value, na.rm = TRUE), .groups = "drop")
+  
+  unit <- if (view == "turnover") "per 100 jobs" else "percent"
+  
+  ggplot(long, aes(value, panel)) +
+    geom_segment(data = rng, aes(x = lo, xend = hi, y = panel, yend = panel),
+                 color = pal$grid, linewidth = 3, lineend = "round", inherit.aes = FALSE) +
+    geom_point(aes(color = stat, shape = stat), size = 4, na.rm = TRUE) +
+    geom_text(aes(label = sprintf("%.1f", value)), vjust = -1.1, size = 3.4,
+              color = pal$text, check_overlap = TRUE, na.rm = TRUE) +
+    scale_color_manual(values = c("Avg. before Mar 2020" = pal$neutral,
+                                  "Peak in window"       = pal$neg,
+                                  "Latest"               = pal$pos)) +
+    scale_shape_manual(values = c("Avg. before Mar 2020" = 15,   # square
+                                  "Peak in window"       = 17,   # triangle
+                                  "Latest"               = 16))+  # circle
+   scale_y_discrete(limits = rev) +
+    scale_x_continuous(expand = expansion(mult = c(0, 0.08))) +
+    expand_limits(x = 0) +
+    labs(title = wr_t(if (view == "turnover") "Job turnover: before, at peak and now" else "Unemployment, inflation and wages: before, at peak and now"),
+         subtitle = wr_s(paste0("All series share one axis (", unit, ") starting at 0. Gray bar = range between the three markers.")),
+         x = if (view == "turnover") "Per 100 jobs" else "Percent", y = NULL,
+         color = NULL, shape = NULL,
          caption = wr_c("Source: U.S. Bureau of Labor Statistics. Oct 2025 is missing (2025 funding lapse).")) +
-    theme_bls()
-  if (covid_start >= date_range[1] && covid_start <= date_range[2])
-    p <- p + geom_vline(xintercept = covid_start, linetype = "dashed", color = "grey45")
-  p
+    theme_bls() +
+    theme(panel.grid.major.y = element_blank())
 }
 
 insight_facets <- function(view, date_range) {
   d <- facet_df(view, date_range) |> filter(!is.na(value))
-  pk <- d |> group_by(panel) |> slice_max(value, n = 1, with_ties = FALSE) |> ungroup()
-  nowv <- d |> group_by(panel) |> slice_max(date, n = 1, with_ties = FALSE) |> ungroup()
-  sprintf("Peaks: %s. Latest values: %s. The dashed line marks March 2020, so you can see which series moved with the pandemic shock and which moved later.",
-          paste0(pk$panel, " ", sprintf("%.1f", pk$value), " (", mon_yr(pk$date), ")", collapse = "; "),
-          paste0(nowv$panel, " ", sprintf("%.1f", nowv$value), collapse = "; "))
+  s <- d |> group_by(panel) |>
+    summarise(pre = if (any(date < covid_start)) mean(value[date < covid_start]) else NA_real_,
+              peak = max(value), latest = value[which.max(date)], .groups = "drop") |>
+    mutate(change = latest - pre)
+  big <- s |> filter(!is.na(change)) |> slice_max(abs(change), n = 1, with_ties = FALSE)
+  base <- sprintf("All series share one axis starting at 0. Peaks: %s.",
+                  paste0(s$panel, " ", sprintf("%.1f", s$peak), collapse = "; "))
+  if (nrow(big) == 0) return(paste(base, "Widen the date window to start before March 2020 to see the pre-pandemic baseline."))
+  sprintf("%s The largest shift from the pre-pandemic average to now is %s (%+.1f, from %.1f to %.1f).",
+          base, big$panel, big$change, big$pre, big$latest)
 }
 
 # ---- Chart 5: Grouped bar (annual job turnover) -------------------------------
