@@ -1188,7 +1188,7 @@ ui <- dashboardPage(
               "Wages are right-skewed, so the log transformation helps reduce skewness. ",
               "The coefficient on the logged predictor reads as a percent change. ",
               "A 1% increase in a predictor is a associated with an approximately proportional ",
-              "percentage change in the weekly wages, holding the other predictors constant.", style = "color: #4a5568;"),
+              "percentage change in the weekly wages equal to its estimated coefficient, holding the other predictors constant.", style = "color: #4a5568;"),
             uiOutput("lm_equation")
           )
         ),
