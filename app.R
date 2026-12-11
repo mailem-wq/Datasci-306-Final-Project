@@ -1464,18 +1464,45 @@ ui <- dashboardPage(
       tabItem(
         tabName = "model",
         # Task 5A: Statistical Hypothesis Test
+        # Task 5A: Statistical Hypothesis Test
         fluidRow(
           box(
-            title = "Statistical Hypothesis Test (Correlation Tests)",
+            title = "Statistical Hypothesis Testing",
             status = "warning", solidHeader = TRUE, width = 12,
-            h5("T-tests for research question 4 (before vs. after March 2020)"),
-            p("H0: mean (wage growth minus price inflation) is the same before and after March 2020. H1: the means differ. Welch t-test, alpha = 0.05."),
+            
+            h4("T-tests for research question 4 (before vs. after March 2020)",
+               style = "font-weight: 600;"),
+            
+            p(tags$b("H0: "),
+              "mean (wage growth minus price inflation) is the same before and after March 2020."),
+            
+            p(tags$b("H1: "),
+              "the means differ."),
+            
+            p("Welch t-test, alpha = 0.05."),
+            
             tableOutput("hypothesis_test_table"),
+            
             hr(),
-            h5("Correlation tests for research questions 1, 2 and 5 (cor.test)"),
-            p("Null Hypothesis (H0): the two monthly series have no linear correlation (r = 0). Alternative Hypothesis (H1): r is not 0. Decision at alpha = 0.05."),
+            
+            h4("Correlation tests for research questions 1, 2 and 5 (cor.test)",
+               style = "font-weight: 600;"),
+            
+            p(tags$b("Null Hypothesis (H0): "),
+              "the two monthly series have no linear correlation (r = 0)."),
+            
+            p(tags$b("Alternative Hypothesis (H1): "),
+              "r is not 0."),
+            
+            p("Decision at alpha = 0.05."),
+            
             tableOutput("cor_table"),
-            p("Caveat: correlation is not causation. Monthly values are autocorrelated and 2020 is an extreme year, so these p-values are optimistic."))
+            
+            hr(),
+            
+            p(tags$b("Caveat: "),
+              "correlation is not causation. Monthly values are autocorrelated and 2020 is an extreme year, so these p-values are optimistic.")
+          )
         ),
 
         # Task 5B: Model Rationale & Goodness-of-Fit KPIs
