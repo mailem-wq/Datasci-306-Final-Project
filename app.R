@@ -1597,7 +1597,7 @@ filtered_data <- reactive({qcew_clean |>
       scale_color_manual(values = c(`FALSE` = "#111827", `TRUE` = "white"), guide = "none") +
       scale_y_reverse() +
       coord_equal() +
-      labs(title = str_wrap(paste0("Typical worker vs. typical county: ", input$selected_industry), 55),
+      labs(title = str_wrap(paste0("Typical ", input$selected_industry, " worker vs. typical county: "), 55),
            subtitle = str_wrap("How much more the typical worker earns than the typical county. Darker blue = bigger gap; red = the county figure is higher.", 70),
            caption = "Source: U.S. Bureau of Labor Statistics, QCEW 2024 (private sector).") +
       theme_void(base_size = 12) +
