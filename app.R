@@ -402,74 +402,15 @@ filter_choices <- sort(unique(qcew_clean$industry_clean))
 fmt_p <- function(p) if (is.na(p)) "p = NA" else if (p < 0.001) "p < 0.001" else paste0("p = ", formatC(p, digits = 3, format = "f"))
 decide <- function(p, alpha = 0.05) if (!is.na(p) && p < alpha) "Reject H0" else "Fail to reject H0"
 
-# ---- Test 1 (Q4.1: was COVID a turning point?) Welch two-sample t-test --------
-# Compares mean Real_Wage (constant dollars of the CPI base month) in 2015-2019 vs. 2021-2025.
-# 2020 is left out of both groups because it is the shock itself.
-rw_df <- ts_wide |>
-  filter(!is.na(Real_Wage), era != "2020") |>
-  mutate(period = if_else(era == "2015-2019", "2015-2019", "2021-2025"))
-rw_pre  <- rw_df$Real_Wage[rw_df$period == "2015-2019"]
-rw_post <- rw_df$Real_Wage[rw_df$period == "2021-2025"]
 
-wage_ttest  <- t.test(rw_post, rw_pre)                         # Welch (unequal variances) by default
-wage_wilcox <- wilcox.test(rw_post, rw_pre, exact = FALSE)     # non-parametric robustness check
-rw_diff     <- unname(wage_ttest$estimate[1] - wage_ttest$estimate[2])
-
-# ---- Test 2 (Q3: do county wages differ by industry?) One-way ANOVA -----------
-# log(weekly wage) because county wages are right-skewed. One row per county-industry.
-wage_aov      <- aov(log_wkly_wage ~ industry_clean, data = qcew_clean)
-wage_aov_tidy <- broom::tidy(wage_aov)
-wage_tukey    <- TukeyHSD(wage_aov)                            # which pairs differ
-aov_F  <- wage_aov_tidy$statistic[1]
-aov_p  <- wage_aov_tidy$p.value[1]
-aov_df <- wage_aov_tidy$df
-industry_medians <- qcew_clean |>
-  group_by(industry_clean) |>
-  summarise(median_wage = median(annual_avg_wkly_wage), .groups = "drop") |>
-  arrange(desc(median_wage))
-
-tukey_tbl <- as.data.frame(wage_tukey$industry_clean) |>
-  rownames_to_column("Comparison") |>
-  transmute(Comparison,
-            `Difference (log wage)` = round(diff, 3),
-            `% difference` = round(100 * (exp(diff) - 1)),
-            `Adj. p-value` = vapply(`p adj`, fmt_p, character(1)))
-
-# ---- Results table shown on Tab 3 -------------------------------------------
-hyp_tbl <- tibble(
-  Test = c(
-    "Welch two-sample t-test: Real_Wage, 2015-2019 vs. 2021-2025",
-    "One-way ANOVA: log(weekly wage) across industries"
-  ),
-  `H0 vs. H1` = c(
-    "H0: average real hourly pay is the same in 2015-2019 and 2021-2025. H1: the averages differ.",
-   # paste0("H0: counties pay the same average weekly wage in every industry (", paste(industry_medians$industry_clean, collapse = ", "),
-    #       "). H1: at least one industry's average differs.")
-    
-    paste0("H0: mean log weekly wages are equal across industries (", paste(industry_medians$industry_clean, collapse = ", "),
-           "). H1: at least one industry's mean log weekly wage differs.")
-  ),
-  `Statistic & p-value` = c(
-    sprintf("t = %.2f, df = %.0f, %s | n = %d vs. %d months | Wilcoxon check: %s | %s",
-            wage_ttest$statistic, wage_ttest$parameter, fmt_p(wage_ttest$p.value),
-            length(rw_post), length(rw_pre), fmt_p(wage_wilcox$p.value), decide(wage_ttest$p.value)),
-    sprintf("F(%d, %d) = %.1f, %s | n = %s county-industry rows | %s",
-            aov_df[1], aov_df[2], aov_F, fmt_p(aov_p), format(nrow(qcew_clean), big.mark = ","), decide(aov_p))
-  ),
-  `Plain-English Conclusion` = c(
-    sprintf("After adjusting for inflation into %s dollars, average hourly pay was $%.2f/hr %s in 2021-2025 than in 2015-2019 (%s, %s). Caveat: monthly values are autocorrelated, so the p-value is optimistic; the size of the gap matters more than the p-value.",
-            format(cpi_base_date, "%b %Y"), abs(rw_diff), if (rw_diff >= 0) "higher" else "lower",
-            fmt_p(wage_ttest$p.value), tolower(decide(wage_ttest$p.value))),
-    sprintf("%s. The highest-paying industry by median county wage is %s ($%s/wk) and the lowest is %s ($%s/wk). Counties are not fully independent (neighbors share labor markets), so treat the p-value as a guide; Tukey pairwise comparisons show which industries differ.",
-            if (aov_p < 0.05) "Industry matters: average county wages are not the same across industries" else "No significant wage difference across industries was found",
-            industry_medians$industry_clean[1], format(round(industry_medians$median_wage[1]), big.mark = ","),
-            industry_medians$industry_clean[nrow(industry_medians)], format(round(industry_medians$median_wage[nrow(industry_medians)]), big.mark = ","))
-  )
-)
 
 lm_df <- qcew_clean |>
   mutate(log_estabs = log(annual_avg_estabs),
          log_wpe    = log(workers_per_estab))
+
+industry_medians <- qcew_clean |>
+  group_by(industry_clean) |>
+  summarise(median_wage = median(annual_avg_wkly_wage), .groups = "drop")
 
 # Slider ranges taken from the data (1st-99th percentile) so users can't extrapolate wildly
 estab_rng <- quantile(lm_df$annual_avg_estabs, c(.01, .99)) |> round()
@@ -482,12 +423,14 @@ wpe_rng   <- quantile(lm_df$workers_per_estab, c(.01, .99)) |> round(1)
 # CHART HELPERS (Task 4): data prep, plot and insight text for Charts 2-6
 # Plain functions so the server stays short and each chart is easy to explain.
 # ==============================================================================
+
 cor_pairs <- tribble(
-  ~Question,                          ~x,                      ~y,                ~Pair,
-  "Q1: wages vs. turnover",           "quits_to_layoffs",      "wage_yoy_pct",    "Quits-to-layoffs ratio vs. wage growth (YoY %)",
-  "Q2: inflation vs. layoffs",        "cpi_yoy_pct",           "layoffs_rate",    "Inflation (CPI YoY %) vs. layoffs rate",
-  "Q5: unemployment vs. inflation",   "Unemployment_Rate_Pct", "cpi_yoy_pct",     "Unemployment rate vs. inflation (CPI YoY %)"
+  ~Question,                          ~x,                      ~y,             ~Pair,                                              ~pos_text,                                                      ~neg_text,                                                                                                               
+  "Q1: wages vs. turnover",           "quits_to_layoffs",      "wage_yoy_pct", "Quits-to-layoffs ratio vs. wage growth (YoY %)",   "When workers quit at a higher rate then they are laid off, wage growth is higher.", "When workers quit at a higher rate then they are laid off, wage growth is lower.",
+  "Q2: inflation vs. layoffs",        "cpi_yoy_pct",           "layoffs_rate", "Inflation (CPI YoY %) vs. layoffs rate",           "Higher inflation is correlated with higher layoff rates.",                              "Higher inflation is correlated with lower layoff rates, and lower inflation with higher layoffs.",
+  "Q5: unemployment vs. inflation",   "Unemployment_Rate_Pct", "cpi_yoy_pct",  "Unemployment rate vs. inflation (CPI YoY %)",      "Higher unemployment is correlated with higher inflation.",                  "Higher unemployment is correlated with lower inflation."
 )
+
 cor_tbl <- cor_pairs |>
   mutate(res = map2(x, y, \(xv, yv) {
     d  <- ts_wide |> select(all_of(c(xv, yv))) |> drop_na()
@@ -499,9 +442,18 @@ cor_tbl <- cor_pairs |>
     Strength  = case_when(abs(r) >= 0.7 ~ "strong", abs(r) >= 0.4 ~ "moderate", abs(r) >= 0.2 ~ "weak", TRUE ~ "very weak/none"),
     Direction = if_else(r >= 0, "positive", "negative"),
     Result = sprintf("r = %+.2f (%s, %s), n = %d, %s | %s", r, Strength, Direction, n,
-                     vapply(p, fmt_p, character(1)), vapply(p, decide, character(1)))
+                     vapply(p, fmt_p, character(1)), vapply(p, decide, character(1))),
+    Interpretation = sprintf(
+      "%s The relationship is %s and explains about %.0f%% of the variation. %s",
+      if_else(r >= 0, pos_text, neg_text),
+      Strength,
+      100 * r^2,
+      if_else(p < 0.05, "It is statistically significant, but significance does not mean the link is strong.",
+              "It is not statistically significant, so there is no clear evidence of a relationship.")
+    
+    )
   ) |>
-  select(Question, Pair, Result)
+  select(Question, Pair, Result, Interpretation)
 
 src_cap <- "Source: U.S. Bureau of Labor Statistics."
 wr_t <- function(x) str_wrap(x, 42)   # wrap titles
@@ -1323,14 +1275,7 @@ ui <- dashboardPage(
           box(
             title = "Task 5A: Statistical Hypothesis Test (Two-way t-test and One-way ANOVA)",
             status = "warning", solidHeader = TRUE, width = 12,
-            p("The Welch two sample t-test check whether the average inflation adjusted hourly wage differs ",
-              "between 2015-2019 and 2021-2025. The one-way ANOVA tests whether the mean log weekly wages differs ",
-              "accross the three industries. ",
-              "Each test includes the null and alternative hypotheses, test statistics, p-values, and results based on ",
-              "a significance level of 0.05."),
-            tableOutput("hypothesis_test_table"),
-            h5("Which industries differ? (Tukey HSD)"),
-            tableOutput("tukey_table"),
+            
             h5("Correlation tests for research questions 1, 2 and 5 (cor.test)"),
             p("H0: the two monthly series have no linear correlation (r = 0). H1: r is not 0. Decision at alpha = 0.05."),
             tableOutput("cor_table"),
