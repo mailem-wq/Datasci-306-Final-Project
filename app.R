@@ -842,7 +842,7 @@ ui <- dashboardPage(
       condition = "input.tabs == 'model'",
       div(
         class = "sidebar-filter-card",
-        div(class = "sidebar-card-title", icon("chart-line"), " Task 5 Model Summary"),
+        div(class = "sidebar-card-title", icon("chart-line"), "Model Summary"),
         p("Hypothesis tests, the linear model, its diagnostics and a live wage predictor.",
           style = "font-size: 12px; color: #475569; margin-bottom: 0;")
       )
@@ -1251,7 +1251,7 @@ ui <- dashboardPage(
           box(
             width = 12, status = "primary",
             h3("Where Work Pays: Wages, Inflation and Turnover", style = "margin-top: 0; font-weight: 600;"),
-            p("Focus: whether pay kept up with prices, how it moved with job turnover, and where it differs. Data: the BLS monthly time series (2015-2025) and QCEW county wages by industry (2024).",
+            p("Focus: whether pay kept up with prices, how it moved with job turnover, and where it differs. Data: the BLS monthly time series (2015-2025) and QCEW county wages by industry (2024). Questions:",
               style = "color: #4a5568;"),
             tags$ol(
               tags$li("What is the relationship between wages and job turnover?"),
@@ -1273,13 +1273,13 @@ ui <- dashboardPage(
 
         fluidRow(
           box(
-            title = "Data Cleaning & Audit Summary (Task 2)",
+            title = "Data Cleaning & Audit Summary",
             status = "warning", solidHeader = TRUE, width = 6,
-            p("The missing Oct 2025 month is kept as NA so year-over-year lags stay aligned. Statewide and unknown-county rows, territories and non-positive values are removed from QCEW. OEWS files are not used."),
+            p("The missing October 2025 month is kept as NA so year-over-year lags stay aligned. Statewide and unknown-county rows, territories and non-positive values are removed from QCEW. OEWS files are not used."),
             tableOutput("audit_table")
           ),
           box(
-            title = "Engineered Features Summary (Task 2)",
+            title = "Engineered Features Summary",
             status = "success", solidHeader = TRUE, width = 6,
             p("Variables derived from the raw BLS columns and used in the charts, tests and model."),
             tableOutput("features_table")
@@ -1304,13 +1304,13 @@ ui <- dashboardPage(
         # Chart 1 + Task 3 Summary Table
         fluidRow(
           box(
-            title = "Chart 1 (Task 3): Typical County vs. Typical Worker by State",
+            title = "Chart 1: Typical County vs. Typical Worker by State",
             status = "primary", solidHeader = TRUE, width = 7,
             plotOutput("chart_1", height = 500),
             uiOutput("chart_1_insight")
           ),
           box(
-            title = "Task 3 Summary Table (Typical County vs. Typical Worker)",
+            title = "Summary Table (Typical County vs. Typical Worker)",
             status = "info", solidHeader = TRUE, width = 5,
             tableOutput("task3_table")
           )
@@ -1355,11 +1355,11 @@ ui <- dashboardPage(
         # Task 5A: Statistical Hypothesis Test
         fluidRow(
           box(
-            title = "Task 5A: Statistical Hypothesis Test (Correlation Tests)",
+            title = "Statistical Hypothesis Test (Correlation Tests)",
             status = "warning", solidHeader = TRUE, width = 12,
             
             h5("Correlation tests for research questions 1, 2 and 5 (cor.test)"),
-            p("H0: the two monthly series have no linear correlation (r = 0). H1: r is not 0. Decision at alpha = 0.05."),
+            p("Null Hypothesis (H0): the two monthly series have no linear correlation (r = 0). Alternative Hypothesis (H1): r is not 0. Decision at alpha = 0.05."),
             tableOutput("cor_table"),
             p("Caveat: correlation is not causation. Monthly values are autocorrelated and 2020 is an extreme year, so these p-values are optimistic."))
         ),
@@ -1368,7 +1368,7 @@ ui <- dashboardPage(
         fluidRow(
           box(
             width = 12, status = "primary",
-            h3("Task 5B: Linear Regression Model (lm) & Live Predictor", style = "margin-top: 0; font-weight: 600;"),
+            h3("Linear Regression Model (lm) & Live Predictor", style = "margin-top: 0; font-weight: 600;"),
             
             p(tags$b("Research Question: "),
               "How well can industry type, the number of establishments,
@@ -1475,12 +1475,12 @@ filtered_data <- reactive({qcew_clean |>
   output$kpi_weighted_avg <- renderValueBox({
     d <- filtered_data()
     val <- if (nrow(d) == 0) "n/a" else dollar(sum(d$total_annual_wages) / (52 * sum(d$annual_avg_emplvl)), accuracy = 1)
-    valueBox(val, "Typical WORKER: employment-weighted avg ($/wk)", color = "teal", width = NULL)
+    valueBox(val, "Typical WORKER: employment-weighted avg (dollars per week)", color = "teal", width = NULL)
   })
   output$kpi_unweighted_med <- renderValueBox({
     d <- filtered_data()
     val <- if (nrow(d) == 0) "n/a" else dollar(median(d$annual_avg_wkly_wage), accuracy = 1)
-    valueBox(val, "Typical COUNTY: unweighted median ($/wk)", color = "purple", width = NULL)
+    valueBox(val, "Typical COUNTY: unweighted median (dollars per week)", color = "purple", width = NULL)
   })
   
   output$task3_table <- renderTable({
