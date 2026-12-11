@@ -403,74 +403,15 @@ filter_choices <- sort(unique(qcew_clean$industry_clean))
 fmt_p <- function(p) if (is.na(p)) "p = NA" else if (p < 0.001) "p < 0.001" else paste0("p = ", formatC(p, digits = 3, format = "f"))
 decide <- function(p, alpha = 0.05) if (!is.na(p) && p < alpha) "Reject H0" else "Fail to reject H0"
 
-# ---- Test 1 (Q4.1: was COVID a turning point?) Welch two-sample t-test --------
-# Compares mean Real_Wage (constant dollars of the CPI base month) in 2015-2019 vs. 2021-2025.
-# 2020 is left out of both groups because it is the shock itself.
-rw_df <- ts_wide |>
-  filter(!is.na(Real_Wage), era != "2020") |>
-  mutate(period = if_else(era == "2015-2019", "2015-2019", "2021-2025"))
-rw_pre  <- rw_df$Real_Wage[rw_df$period == "2015-2019"]
-rw_post <- rw_df$Real_Wage[rw_df$period == "2021-2025"]
 
-wage_ttest  <- t.test(rw_post, rw_pre)                         # Welch (unequal variances) by default
-wage_wilcox <- wilcox.test(rw_post, rw_pre, exact = FALSE)     # non-parametric robustness check
-rw_diff     <- unname(wage_ttest$estimate[1] - wage_ttest$estimate[2])
-
-# ---- Test 2 (Q3: do county wages differ by industry?) One-way ANOVA -----------
-# log(weekly wage) because county wages are right-skewed. One row per county-industry.
-wage_aov      <- aov(log_wkly_wage ~ industry_clean, data = qcew_clean)
-wage_aov_tidy <- broom::tidy(wage_aov)
-wage_tukey    <- TukeyHSD(wage_aov)                            # which pairs differ
-aov_F  <- wage_aov_tidy$statistic[1]
-aov_p  <- wage_aov_tidy$p.value[1]
-aov_df <- wage_aov_tidy$df
-industry_medians <- qcew_clean |>
-  group_by(industry_clean) |>
-  summarise(median_wage = median(annual_avg_wkly_wage), .groups = "drop") |>
-  arrange(desc(median_wage))
-
-tukey_tbl <- as.data.frame(wage_tukey$industry_clean) |>
-  rownames_to_column("Comparison") |>
-  transmute(Comparison,
-            `Difference (log wage)` = round(diff, 3),
-            `% difference` = round(100 * (exp(diff) - 1)),
-            `Adj. p-value` = vapply(`p adj`, fmt_p, character(1)))
-
-# ---- Results table shown on Tab 3 -------------------------------------------
-hyp_tbl <- tibble(
-  Test = c(
-    "Welch two-sample t-test: Real_Wage, 2015-2019 vs. 2021-2025",
-    "One-way ANOVA: log(weekly wage) across industries"
-  ),
-  `H0 vs. H1` = c(
-    "H0: average real hourly pay is the same in 2015-2019 and 2021-2025. H1: the averages differ.",
-   # paste0("H0: counties pay the same average weekly wage in every industry (", paste(industry_medians$industry_clean, collapse = ", "),
-    #       "). H1: at least one industry's average differs.")
-    
-    paste0("H0: mean log weekly wages are equal across industries (", paste(industry_medians$industry_clean, collapse = ", "),
-           "). H1: at least one industry's mean log weekly wage differs.")
-  ),
-  `Statistic & p-value` = c(
-    sprintf("t = %.2f, df = %.0f, %s | n = %d vs. %d months | Wilcoxon check: %s | %s",
-            wage_ttest$statistic, wage_ttest$parameter, fmt_p(wage_ttest$p.value),
-            length(rw_post), length(rw_pre), fmt_p(wage_wilcox$p.value), decide(wage_ttest$p.value)),
-    sprintf("F(%d, %d) = %.1f, %s | n = %s county-industry rows | %s",
-            aov_df[1], aov_df[2], aov_F, fmt_p(aov_p), format(nrow(qcew_clean), big.mark = ","), decide(aov_p))
-  ),
-  `Plain-English Conclusion` = c(
-    sprintf("After adjusting for inflation into %s dollars, average hourly pay was $%.2f/hr %s in 2021-2025 than in 2015-2019 (%s, %s). Caveat: monthly values are autocorrelated, so the p-value is optimistic; the size of the gap matters more than the p-value.",
-            format(cpi_base_date, "%b %Y"), abs(rw_diff), if (rw_diff >= 0) "higher" else "lower",
-            fmt_p(wage_ttest$p.value), tolower(decide(wage_ttest$p.value))),
-    sprintf("%s. The highest-paying industry by median county wage is %s ($%s/wk) and the lowest is %s ($%s/wk). Counties are not fully independent (neighbors share labor markets), so treat the p-value as a guide; Tukey pairwise comparisons show which industries differ.",
-            if (aov_p < 0.05) "Industry matters: average county wages are not the same across industries" else "No significant wage difference across industries was found",
-            industry_medians$industry_clean[1], format(round(industry_medians$median_wage[1]), big.mark = ","),
-            industry_medians$industry_clean[nrow(industry_medians)], format(round(industry_medians$median_wage[nrow(industry_medians)]), big.mark = ","))
-  )
-)
 
 lm_df <- qcew_clean |>
   mutate(log_estabs = log(annual_avg_estabs),
          log_wpe    = log(workers_per_estab))
+
+industry_medians <- qcew_clean |>
+  group_by(industry_clean) |>
+  summarise(median_wage = median(annual_avg_wkly_wage), .groups = "drop")
 
 # Slider ranges taken from the data (1st-99th percentile) so users can't extrapolate wildly
 estab_rng <- quantile(lm_df$annual_avg_estabs, c(.01, .99)) |> round()
@@ -483,12 +424,14 @@ wpe_rng   <- quantile(lm_df$workers_per_estab, c(.01, .99)) |> round(1)
 # CHART HELPERS (Task 4): data prep, plot and insight text for Charts 2-6
 # Plain functions so the server stays short and each chart is easy to explain.
 # ==============================================================================
+
 cor_pairs <- tribble(
-  ~Question,                          ~x,                      ~y,                ~Pair,
-  "Q1: wages vs. turnover",           "quits_to_layoffs",      "wage_yoy_pct",    "Quits-to-layoffs ratio vs. wage growth (YoY %)",
-  "Q2: inflation vs. layoffs",        "cpi_yoy_pct",           "layoffs_rate",    "Inflation (CPI YoY %) vs. layoffs rate",
-  "Q5: unemployment vs. inflation",   "Unemployment_Rate_Pct", "cpi_yoy_pct",     "Unemployment rate vs. inflation (CPI YoY %)"
+  ~Question,                          ~x,                      ~y,             ~Pair,                                              ~pos_text,                                                      ~neg_text,                                                                                                               
+  "Q1: wages vs. turnover",           "quits_to_layoffs",      "wage_yoy_pct", "Quits-to-layoffs ratio vs. wage growth (YoY %)",   "When workers quit at a higher rate then they are laid off, wage growth is higher.", "When workers quit at a higher rate then they are laid off, wage growth is lower.",
+  "Q2: inflation vs. layoffs",        "cpi_yoy_pct",           "layoffs_rate", "Inflation (CPI YoY %) vs. layoffs rate",           "Higher inflation is correlated with higher layoff rates.",                              "Higher inflation is correlated with lower layoff rates, and lower inflation with higher layoffs.",
+  "Q5: unemployment vs. inflation",   "Unemployment_Rate_Pct", "cpi_yoy_pct",  "Unemployment rate vs. inflation (CPI YoY %)",      "Higher unemployment is correlated with higher inflation.",                  "Higher unemployment is correlated with lower inflation."
 )
+
 cor_tbl <- cor_pairs |>
   mutate(res = map2(x, y, \(xv, yv) {
     d  <- ts_wide |> select(all_of(c(xv, yv))) |> drop_na()
@@ -500,9 +443,18 @@ cor_tbl <- cor_pairs |>
     Strength  = case_when(abs(r) >= 0.7 ~ "strong", abs(r) >= 0.4 ~ "moderate", abs(r) >= 0.2 ~ "weak", TRUE ~ "very weak/none"),
     Direction = if_else(r >= 0, "positive", "negative"),
     Result = sprintf("r = %+.2f (%s, %s), n = %d, %s | %s", r, Strength, Direction, n,
-                     vapply(p, fmt_p, character(1)), vapply(p, decide, character(1)))
+                     vapply(p, fmt_p, character(1)), vapply(p, decide, character(1))),
+    Interpretation = sprintf(
+      "%s The relationship is %s and explains about %.0f%% of the variation. %s",
+      if_else(r >= 0, pos_text, neg_text),
+      Strength,
+      100 * r^2,
+      if_else(p < 0.05, "It is statistically significant, but significance does not mean the link is strong.",
+              "It is not statistically significant, so there is no clear evidence of a relationship.")
+    
+    )
   ) |>
-  select(Question, Pair, Result)
+  select(Question, Pair, Result, Interpretation)
 
 src_cap <- "Source: U.S. Bureau of Labor Statistics."
 wr_t <- function(x) str_wrap(x, 42)   # wrap titles
@@ -1117,11 +1069,175 @@ ui <- dashboardPage(
           display: block;
         }
       ")),
+      tags$style(HTML("
+  /* ---- Base text: larger, more open ---- */
+  body { font-size: 15px; line-height: 1.55; }
+  .content-wrapper p, .content-wrapper li { font-size: 15px; line-height: 1.6; }
+  .content-wrapper p { max-width: 80ch; }          /* shorter lines are easier to read */
+  .box-title { font-size: 16px; font-weight: 600; }
+
+  /* ---- KPI cards: stop truncating the numbers, make labels legible ---- */
+  .kpi-row .small-box h3 {
+    white-space: normal; overflow: visible; text-overflow: clip;
+    font-size: clamp(22px, 2.4vw, 32px); font-weight: 700; line-height: 1.15;
+  }
+  .kpi-row .small-box p { font-size: 14px; font-weight: 500; line-height: 1.35; }
+  .small-box .icon { display: none; }              /* decorative icons add clutter behind the text */
+
+  /* ---- Insight callouts ---- */
+  .box-body .shiny-html-output > p {
+    font-size: 14.5px; line-height: 1.65; color: #1f2937 !important; background: #f1f7fb;
+  }
+
+  /* ---- Tables ---- */
+  .table { font-size: 14px; }
+  .table > thead > tr > th { font-size: 13px; }
+  .table > tbody > tr > td, .table > thead > tr > th { padding: 8px 10px; }
+  .table-striped > tbody > tr:nth-of-type(odd) { background-color: #f8fafc; }
+
+  /* ---- Sidebar ---- */
+  .skin-blue .sidebar-menu > li > a { font-size: 14.5px; color: #1f2937; }
+  .sidebar-filter-card label, .sidebar-filter-card .control-label { font-size: 13.5px; color: #1f2937 !important; }
+  .sidebar-filter-card .radio label, .sidebar-filter-card .checkbox label { font-size: 13.5px; }
+  .sidebar-footer-note { font-size: 12.5px; color: #475569; }
+  .sidebar-section-label { color: #475569; }
+
+  /* ---- Box headers: make sure titles are always readable ---- */
+  .box.box-solid > .box-header .box-title { color: #fff; }
+  .box.box-solid.box-warning > .box-header .box-title { color: #1f2937; }
+
+  /* ---- Plots: don't force a minimum width that shrinks text on small screens ---- */
+  .shiny-plot-output img { min-width: 0; }
+")),
       tags$script(HTML("
         $(document).on('click', '.sidebar-toggle', function() {
           setTimeout(function() { $(window).trigger('resize'); }, 350);
         });
-      "))
+      ")),
+      # --- Palette -> CSS variables (single source of truth with the charts) ----------
+      tags$style(HTML(sprintf("
+  :root {
+    --blue:      %s;   /* pal$pos: primary / positive */
+    --vermil:    %s;   /* pal$neg: negative */
+    --text:      %s;
+    --grid:      %s;
+    --neutral:   %s;
+    /* Darker fills so white text passes 4.5:1 */
+    --vermil-bg: #b34700;
+    --green-bg:  #007a5a;
+    --amber-bg:  #e69f00;  /* paired with dark text */
+    --slate-bg:  #4b5563;
+    --navy:      #00395a;
+    --navy-dark: #002b45;
+    --tint:      #eaf3f9;
+    --page:      #f5f7fa;
+  }
+", pal$pos, pal$neg, pal$text, pal$grid, pal$neutral))),
+      
+      tags$style(HTML("
+  body, .content-wrapper, .right-side {
+    font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    background-color: var(--page) !important;
+    color: var(--text);
+  }
+  h3, h4, h5 { color: #111827; letter-spacing: -0.01em; }
+
+  /* ---- Header ---- */
+  .skin-blue .main-header .logo,
+  .skin-blue .main-header .navbar { background-color: var(--navy); }
+  .skin-blue .main-header .logo:hover,
+  .skin-blue .main-header .navbar .sidebar-toggle:hover { background-color: var(--navy-dark); }
+
+  /* ---- Sidebar ---- */
+  .sidebar-section-label { color: #64748b; }            /* was 2.6:1, now 4.8:1 */
+  .skin-blue .sidebar-menu > li:hover > a {
+    background-color: var(--page) !important; color: #111827 !important;
+  }
+  .skin-blue .sidebar-menu > li.active > a {
+    background-color: var(--tint) !important;
+    color: #005a8c !important;
+    box-shadow: inset 3px 0 0 var(--blue);
+  }
+  .skin-blue .sidebar-menu > li.active > a .fa,
+  .skin-blue .sidebar-menu > li.active > a .fas,
+  .skin-blue .sidebar-menu > li.active > a .far { color: var(--blue); }
+  .sidebar-filter-card { background-color: var(--page); border-color: var(--grid); }
+  .sidebar-card-title  { color: var(--text); border-bottom-color: var(--grid); }
+
+  /* ---- Slider, checkbox, radio ---- */
+  .irs--shiny .irs-bar { background: var(--blue); border-color: var(--blue); }
+  .irs--shiny .irs-from, .irs--shiny .irs-to, .irs--shiny .irs-single { background: var(--blue); }
+  .irs--shiny .irs-handle { border-color: var(--blue); }
+  input[type='checkbox'], input[type='radio'] { accent-color: var(--blue); }
+
+  /* ---- Boxes: softer cards ---- */
+  .box {
+    border-radius: 10px; border: 1px solid var(--grid);
+    box-shadow: 0 1px 3px rgba(17, 24, 39, 0.06);
+    overflow: hidden;
+  }
+  .box.box-solid > .box-header { border-radius: 0; padding: 10px 14px; }
+  .box-title { font-size: 15px; font-weight: 600; }
+  .box-body  { padding: 14px 16px; }
+
+  /* Recolor shinydashboard statuses (solidHeader = TRUE) */
+  .box.box-solid.box-primary { border-color: var(--blue); }
+  .box.box-solid.box-primary > .box-header { background: var(--blue); color: #fff; }
+
+  .box.box-solid.box-info { border-color: var(--slate-bg); }
+  .box.box-solid.box-info > .box-header { background: var(--slate-bg); color: #fff; }
+
+  .box.box-solid.box-success { border-color: var(--green-bg); }
+  .box.box-solid.box-success > .box-header { background: var(--green-bg); color: #fff; }
+
+  .box.box-solid.box-warning { border-color: var(--amber-bg); }
+  .box.box-solid.box-warning > .box-header { background: var(--amber-bg); color: #1f2937; }
+  .box.box-solid.box-warning > .box-header .box-title { color: #1f2937; }
+
+  /* Unfilled boxes (e.g., the plain status = 'primary' cards) */
+  .box.box-primary { border-top: 3px solid var(--blue); }
+  .box.box-info    { border-top: 3px solid var(--slate-bg); }
+  .box.box-success { border-top: 3px solid var(--green-bg); }
+  .box.box-warning { border-top: 3px solid var(--amber-bg); }
+
+  /* ---- KPI value boxes ---- */
+  .small-box { border-radius: 10px; box-shadow: 0 1px 3px rgba(17, 24, 39, 0.10); }
+  .small-box .icon { opacity: 0.18; }
+  .small-box.bg-blue, .small-box.bg-light-blue, .small-box.bg-aqua,
+  .small-box.bg-teal, .small-box.bg-navy   { background-color: var(--blue)      !important; color: #fff !important; }
+  .small-box.bg-green                      { background-color: var(--green-bg)  !important; color: #fff !important; }
+  .small-box.bg-red, .small-box.bg-orange,
+  .small-box.bg-maroon                     { background-color: var(--vermil-bg) !important; color: #fff !important; }
+  .small-box.bg-yellow                     { background-color: var(--amber-bg)  !important; color: #1f2937 !important; }
+  .small-box.bg-purple, .small-box.bg-black { background-color: var(--slate-bg) !important; color: #fff !important; }
+  .small-box h3, .small-box p { color: inherit !important; }
+
+  /* ---- Tables ---- */
+  .table { font-size: 13px; margin-bottom: 8px; }
+  .table > thead > tr > th {
+    background: var(--tint); color: #111827; font-weight: 600;
+    border-bottom: 2px solid var(--blue);
+  }
+  .table-striped > tbody > tr:nth-of-type(odd) { background-color: #fafbfc; }
+  .table > tbody > tr > td { border-top-color: var(--grid); }
+
+  /* ---- Insight text under each chart: callout style ---- */
+  .box-body .shiny-html-output > p {
+    background: var(--tint);
+    border-left: 4px solid var(--blue);
+    border-radius: 0 8px 8px 0;
+    padding: 10px 14px;
+    margin: 12px 0 0 0 !important;
+    color: var(--text) !important;
+    font-size: 13.5px; line-height: 1.5;
+  }
+
+  /* ---- Keyboard focus visible everywhere ---- */
+  a:focus-visible, button:focus-visible, input:focus-visible,
+  select:focus-visible, .selectize-input.focus {
+    outline: 3px solid var(--blue) !important; outline-offset: 2px;
+  }
+"))
     ),
 
     tabItems(
@@ -1239,16 +1355,9 @@ ui <- dashboardPage(
         # Task 5A: Statistical Hypothesis Test
         fluidRow(
           box(
-            title = "Task 5A: Statistical Hypothesis Test (t.test, aov, chisq.test, or cor.test)",
+            title = "Task 5A: Statistical Hypothesis Test (Correlation Tests)",
             status = "warning", solidHeader = TRUE, width = 12,
-            p("The Welch two sample t-test check whether the average inflation adjusted hourly wage differs ",
-              "between 2015-2019 and 2021-2025. The one-way ANOVA tests whether the mean log weekly wages differs ",
-              "accross the three industries. ",
-              "Each test includes the null and alternative hypotheses, test statistics, p-values, and results based on ",
-              "a significance level of 0.05."),
-            tableOutput("hypothesis_test_table"),
-            h5("Which industries differ? (Tukey HSD)"),
-            tableOutput("tukey_table"),
+            
             h5("Correlation tests for research questions 1, 2 and 5 (cor.test)"),
             p("H0: the two monthly series have no linear correlation (r = 0). H1: r is not 0. Decision at alpha = 0.05."),
             tableOutput("cor_table"),
